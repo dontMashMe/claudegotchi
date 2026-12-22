@@ -197,3 +197,60 @@ test('each pose animates on the pixel grid with a small sprite palette',()=>{
   }
   assert.ok(colors.size<=15);
 });
+
+test('SmallTV panel connects, prepares, shows a pose and opts into following', async()=>{
+  const {env, ids} = load(true);
+  await new Promise(resolve=>setImmediate(resolve));
+  const sent = [];
+  let tv = {};
+  const wait = () => new Promise(resolve=>setImmediate(resolve));
+  env.clearTimeout = ()=>{};
+  env.Option = function(name, value) { this.value = value; };
+  env.document.createElement = () => ({
+    dataset:{}, append(){}, setAttribute(k,v){this[k] = v;},
+    getContext:()=>({fillRect(){}})
+  });
+  const button = {};
+  ids.tvConnect.querySelector = ()=>button;
+  ids.tvFiles.replaceChildren = (...items)=>{ ids.tvFiles.items = items; };
+  ids.tvPoses.children = [];
+  ids.tvPoses.append = btn=>ids.tvPoses.children.push(btn);
+  ids.tvAddress.value = '192.168.10.8';
+  env.fetch = async (url, opts)=>{
+    assert.equal(url,'/tv');
+    if (opts.method === 'POST') {
+      const {action,address,value} = JSON.parse(opts.body);
+      assert.equal(address,ids.tvAddress.value);
+      sent.push([action,value]);
+      if (action === 'connect') tv = {address, theme:3, brightness:32, files:['purr.gif'],
+        loops:{idle:'cgnap.gif',working:'cgwork.gif',waiting:'cgwave.gif',done:'cgdone.gif',offline:'cgoff.gif'}};
+      if (action === 'prepare') tv = {...tv, ready:true, files:['purr.gif','cgwork.gif']};
+      if (action === 'show') tv = {...tv, last:value};
+      if (action === 'follow' || action === 'stop') tv = {...tv, follow:action==='follow'};
+    }
+    return {ok:true,json:async()=>tv};
+  };
+  ids.tvTab.onclick();
+  await wait();
+  assert.equal(ids.activityPanel.hidden,true);
+  assert.equal(ids.tvControls.hidden,true);
+  ids.tvConnect.onsubmit({preventDefault(){}});
+  await wait();
+  assert.equal(ids.tvControls.hidden,false);
+  assert.equal(ids.tvLevel.textContent,'32%');
+  assert.equal(ids.tvFiles.value,'purr.gif');
+  assert.equal(ids.tvFollow.hidden,true);
+  await ids.tvPrepare.onclick();
+  assert.equal(ids.tvFollow.hidden,false);
+  assert.equal(ids.tvPoses.children.length,5);
+  await ids.tvPoses.children[1].onclick();
+  assert.equal(ids.tvPoses.children[1]['aria-pressed'],true);
+  await ids.tvFollow.onclick();
+  assert.equal(ids.tvShow.disabled,true);
+  await ids.tvFollow.onclick();
+  await ids.tvShow.onclick();
+  assert.deepEqual(sent, [['connect',undefined],['prepare',undefined],['show','cgwork.gif'],
+    ['follow',undefined],['stop',undefined],['show','purr.gif']]);
+  ids.activityTab.onclick();
+  assert.equal(ids.tvPanel.hidden,true);
+});

@@ -276,3 +276,61 @@ input:disabled { opacity: .5; cursor: default }
   .stage { gap: 25px }
   .controls { padding: 22px }
 }
+
+/* Device controls are served by the local helper only. */
+.live-panel [hidden] { display: none }
+.panel-switch {
+  display: flex;
+  padding: 4px;
+  margin-bottom: 20px;
+  border-radius: 14px;
+  background: #f1eef7;
+}
+.panel-switch button { flex: 1; border-radius: 11px; height: 36px; gap: 7px }
+.panel-switch button[aria-pressed=true] {
+  background: white;
+  color: var(--accent);
+  box-shadow: 0 1px 4px #47357024;
+}
+.panel-switch svg { width: 18px; height: 18px }
+#tvPanel { font-size: 13px; overflow-wrap: anywhere }
+#tvPanel fieldset { margin: 0; padding: 0; border: 0; min-width: 0 }
+#tvPanel .row { gap: 10px; min-height: 32px }
+#tvPanel a, #tvPanel button { color: var(--accent); font-size: 13px }
+#tvPanel button { border-radius: 9px; min-height: 32px; padding: 4px 8px }
+#tvPanel .primary { background: var(--accent); color: white; width: 100%; font-size: 14px; min-height: 42px }
+#tvPanel .primary:hover { background: #593ab6 }
+#tvPanel :disabled { opacity: .55; cursor: default }
+#tvPanel label { font-weight: 600 }
+#tvPanel input, #tvPanel select { min-width: 0; flex: 1 }
+#tvAddress, #tvFiles {
+  font: inherit;
+  color: #373149;
+  background: #fbfaff;
+  border: 1px solid #d5cde6;
+  border-radius: 9px;
+  padding: 9px;
+}
+#tvAddress { display: block; width: 100%; margin: 6px 0 14px; cursor: text; font-size: 15px }
+#tvDetails, #tvHint { font-size: 12px; color: #716880; margin-top: 6px }
+#tvBrightness { --fill: var(--accent); --pct: 0% }
+.tv-section { margin-top: 14px; border-top: 1px solid var(--rule); padding-top: 10px }
+#tvPoses { display: grid; grid-template-columns: repeat(5,1fr); gap: 4px; margin: 11px 0 }
+#tvPoses button {
+  display: grid;
+  padding: 5px 1px;
+  justify-items: center;
+  font-size: 11px;
+  border: 1px solid var(--rule);
+  color: #544d6a;
+}
+#tvPoses button[aria-pressed=true] { border-color: #8969e8; background: #f1ecff }
+#tvPoses canvas { width: 39px }
+#tvMessage:not(:empty), #tvRotation {
+  padding: 10px 12px;
+  margin-top: 12px;
+  border-radius: 10px;
+  background: #f4f1fc;
+  color: #543999;
+}
+#tvMessage.error, #tvRotation { background: #fff1ed; color: #913625 }

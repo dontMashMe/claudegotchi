@@ -5,12 +5,18 @@ import os
 import subprocess
 import sys
 import tempfile
+from threading import Event, Thread
 import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+# -I omits the repository even when running this file directly.
+if __name__ == "__main__":
+    sys.path.insert(0, str(HERE.parent))
+from desktop.tv import SmallTV, TVError
+
 HOST = "127.0.0.1"
 MAX_AGE = 600
 USAGE_FILE = "claudegotchi-usage.json"
@@ -19,6 +25,7 @@ ASSETS = {
     "/preview/style.css": ("preview/style.css", "text/css"),
     "/preview/pet.js": ("preview/pet.js", "text/javascript"),
     "/preview/display.js": ("preview/display.js", "text/javascript"),
+    "/preview/tv.js": ("preview/tv.js", "text/javascript"),
     "/preview/simulator.js": ("preview/simulator.js", "text/javascript"),
 }
 POSES = {
@@ -160,6 +167,8 @@ class Preview(BaseHTTPRequestHandler):
             if data["event"] and data["pose"] != "offline":
                 data["limits"] = read_limits(state.with_name(USAGE_FILE), self.server.started, now)
             body, content_type = json.dumps(data).encode(), "application/json"
+        elif self.path == "/tv":
+            body, content_type = json.dumps(self.server.tv.info).encode(), "application/json"
         elif self.path in ASSETS:
             name, content_type = ASSETS[self.path]
             body = (HERE.parent / name).read_bytes()
@@ -168,7 +177,36 @@ class Preview(BaseHTTPRequestHandler):
         else:
             self.send_error(404)
             return
-        self.send_response(200)
+        self.respond(body, content_type)
+
+    def do_POST(self):
+        origin = f"{HOST}:{self.server.server_port}"
+        if (self.headers.get("Host") != origin or self.headers.get("Origin") != "http://" + origin
+                or self.headers.get_content_type() != "application/json"):
+            self.send_error(403)
+            return
+        if self.path != "/tv":
+            self.send_error(404)
+            return
+        try:
+            size = int(self.headers.get("Content-Length", "0"))
+            if not 0 < size <= 1024:
+                raise ValueError
+            data = json.loads(self.rfile.read(size))
+            if not isinstance(data, dict) or not isinstance(data.get("address"), str):
+                raise ValueError
+            info = self.server.tv.command(data.get("action"), data["address"], data.get("value"))
+        except (ValueError, RecursionError):
+            self.send_error(400)
+        except TVError as exc:
+            self.respond(json.dumps({"error": str(exc)}).encode(), "application/json", 400)
+        except OSError:
+            self.respond(b'{"error":"Could not read the bundled animations."}', "application/json", 500)
+        else:
+            self.respond(json.dumps(info).encode(), "application/json")
+
+    def respond(self, body, content_type, status=200):
+        self.send_response(status)
         self.send_header("Content-Type", content_type + "; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
@@ -194,6 +232,13 @@ def check():
     print("Local signal check passed. Claude and the browser were not invoked.")
 
 
+def follow_tv(server, stop):
+    while not stop.wait(0.5):
+        if server.tv.info.get("follow"):
+            data = snapshot(server.state, server.started, time.time())
+            server.tv.sync(data["pose"])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--home", type=Path, default=Path.home() / "Claudegotchi-Test")
@@ -207,13 +252,20 @@ def main():
     with ThreadingHTTPServer((HOST, 0), Preview) as server:
         home = args.home.expanduser().resolve()
         project, server.state = prepare(home, args.interrupt)
+        server.tv = SmallTV()
         server.started = time.time()
         url = f"http://{HOST}:{server.server_port}/"
         print(f"Preview  {url}\n\nIn Claude Desktop, start a local Code session in\n{project}\n")
         print("Open a new session to load the Playground usage mod. Press Ctrl+C here to stop.", flush=True)
         if not args.no_browser:
             webbrowser.open(url)
-        server.serve_forever()
+        stop = Event()
+        worker = Thread(target=follow_tv, args=(server, stop), daemon=True)
+        worker.start()
+        try:
+            server.serve_forever()
+        finally:
+            stop.set()
 
 
 if __name__ == "__main__":

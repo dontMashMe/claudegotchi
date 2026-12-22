@@ -1,0 +1,168 @@
+"""Loopback HTTP handler through to a simulated Ultra, without network I/O."""
+import io
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from email.parser import BytesParser
+from email.policy import default
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+from desktop.companion import Preview, follow_tv
+from desktop.tv import LOOPS, SmallTV
+
+ADDRESS = '192.168.10.8'
+HOST = '127.0.0.1:8000'
+
+
+class ManagerTests(unittest.TestCase):
+    def setUp(self):
+        self.tv = SmallTV()
+        self.requests = []
+        self.files = {'purr.gif': b'original', 'still.jpg': b'original'}
+        self.settings = {'theme': 3, 'brt': 45, 'other': 'private'}
+        self.model = 'SmallTV-Ultra'
+        fake = patch('desktop.tv.request', self.device)
+        fake.start()
+        self.addCleanup(fake.stop)
+
+    def device(self, host, path, body=None, content_type=None):
+        self.assertEqual(host, ADDRESS)
+        self.requests.append(path)
+        if path == '/v.json':
+            return 200, json.dumps({'m': self.model, 'v': 'Ultra-V9.0.55'}).encode()
+        if path == '/app.json':
+            return 200, json.dumps(self.settings).encode()
+        if path == '/brt.json':
+            return 200, b'{"brt":55}'
+        if path == '/space.json':
+            return 200, b'{"free":800000}'
+        if path == '/filelist?dir=/image':
+            return 200, ''.join(f'<td>%2Fimage%2F{name}</td>' for name in self.files).encode()
+        if path == '/doUpload?dir=/image/':
+            part, = BytesParser(policy=default).parsebytes(
+                f'Content-Type: {content_type}\r\n\r\n'.encode() + body).iter_parts()
+            self.assertNotIn(part.get_filename(), self.files)
+            self.files[part.get_filename()] = part.get_payload(decode=True)
+            return 200, b'OK'
+        if path.startswith('/image/'):
+            return 200, self.files[path[7:]]
+        if path.startswith('/set?'):
+            key, value = path[5:].split('=')
+            if key == 'img':
+                self.assertIn(value[7:], self.files)
+            self.settings[key] = value
+            return 200, b'OK'
+        self.fail(path)
+
+    def call(self, action=None, value=None, status=200, address=ADDRESS,
+             origin='http://' + HOST, content_type='application/json'):
+        body = json.dumps(dict(action=action, address=address, value=value)).encode()
+        method = 'POST' if action else 'GET'
+        raw = (f'{method} /tv HTTP/1.1\r\nHost: {HOST}\r\nOrigin: {origin}\r\n'
+               f'Content-Type: {content_type}\r\nContent-Length: {len(body)}\r\n\r\n').encode()
+        output = io.BytesIO()
+        sock = SimpleNamespace(makefile=lambda *_: io.BytesIO(raw + body), sendall=output.write)
+        Preview(sock, ('127.0.0.1', 1), SimpleNamespace(server_port=8000, tv=self.tv))
+        head, data = output.getvalue().split(b'\r\n\r\n', 1)
+        self.assertIn(f' {status} '.encode(), head.splitlines()[0])
+        return json.loads(data) if status == 200 else None
+
+    def test_prepare_once_manual_control_and_follow(self):
+        self.assertEqual(self.call(), {})
+        connected = self.call('connect')
+        self.assertEqual(connected['files'], ['purr.gif', 'still.jpg'])
+        self.assertNotIn('private', str(connected))
+        self.assertFalse(any(path.startswith('/set') for path in self.requests))
+        self.call('follow', status=400)
+        self.assertTrue(self.call('prepare')['ready'])
+        self.assertEqual(len(self.files), 7)
+        self.assertEqual(self.files['purr.gif'], b'original')
+        self.call('prepare')
+        self.assertEqual(self.requests.count('/doUpload?dir=/image/'), 5)
+        for name in LOOPS.values():
+            self.assertEqual(self.files[name][:10], b'GIF89a\xf0\x00\xf0\x00')
+            self.assertEqual(self.files[name].count(b'\x21\xf9\x04'), 8)
+            self.assertEqual(self.call('show', name)['last'], name)
+        self.call('follow')
+        self.requests.clear()
+        for pose in ['idle', 'working', 'working', 'waiting', 'done', 'idle', 'offline']:
+            self.tv.sync(pose)
+        self.assertEqual([x for x in self.requests if x.startswith('/set')], [
+            '/set?img=/image/' + LOOPS[p] for p in ['idle','working','waiting','done','idle','offline']])
+        self.assertFalse(self.call('stop')['follow'])
+        self.requests.clear()
+        self.tv.sync('idle')
+        self.assertFalse(self.requests)
+        self.call('show', 'purr.gif')
+        self.assertEqual(self.call('disconnect'), {})
+        self.call('show', 'purr.gif', status=400)
+
+    def test_actions_require_local_origin_connected_device_and_known_values(self):
+        self.call('connect', origin='https://other.invalid', status=403)
+        self.call('connect', content_type='text/plain', status=403)
+        self.call('connect', address='8.8.8.8', status=400)
+        self.call('show', 'purr.gif', status=400)
+        self.assertFalse(self.requests)
+        self.call('connect')
+        self.call('show', '../purr.gif', status=400)
+        self.call('show', 'purr.gif&brt=0', status=400)
+        self.call('show', 'purr.gif', address='10.1.1.1', status=400)
+        self.call('brightness', 110, status=400)
+        self.call('brightness', True, status=400)
+        self.call('delete', 'purr.gif', status=400)
+        self.model = 'Some other device'
+        self.call('prepare', status=400)
+        self.assertFalse(any(path.startswith(('/set','/doUpload')) for path in self.requests))
+
+    def test_refresh_theme_brightness_and_conflicting_file(self):
+        del self.settings['brt']
+        self.settings['theme'] = 1
+        self.assertEqual(self.call('connect')['theme'], 1)
+        self.assertEqual(self.call()['brightness'], 55)
+        self.assertEqual(self.call('album')['theme'], 3)
+        self.assertEqual(self.call('brightness', 35)['brightness'], 35)
+        self.files['cgnap.gif'] = b'different'
+        with patch('tools.check_tv.sleep'):
+            self.call('prepare', status=400)
+        self.assertFalse(self.call()['ready'])
+        self.assertEqual(self.files['cgnap.gif'], b'different')
+        self.assertNotIn('/doUpload?dir=/image/', self.requests)
+
+    def test_helper_tracks_activity_without_a_browser(self):
+        self.call('connect')
+        self.call('prepare')
+        self.call('follow')
+        with TemporaryDirectory() as tmp:
+            state = Path(tmp) / 'last-event'
+            server = SimpleNamespace(tv=self.tv, started=0, state=state)
+            events = iter(['SessionStart', 'UserPromptSubmit', 'PostToolUse', 'Stop'])
+
+            def wait(seconds):
+                event = next(events, None)
+                if event is None:
+                    return True
+                state.write_text(event)
+                return False
+
+            follow_tv(server, SimpleNamespace(wait=wait))
+            self.assertEqual([x for x in self.requests if x.startswith('/set')], [
+                '/set?img=/image/cgnap.gif', '/set?img=/image/cgwork.gif', '/set?img=/image/cgdone.gif'])
+
+    def test_follow_recovers_on_latest_pose_and_stops_on_missing_file(self):
+        self.call('connect')
+        self.call('prepare')
+        self.call('follow')
+        self.model = ''
+        self.tv.sync('working')
+        self.assertTrue(self.call()['warning'])
+        self.model = 'SmallTV-Ultra'
+        self.tv.sync('waiting')
+        self.assertNotIn('img', self.settings)
+        self.tv.retry_at = 0
+        self.tv.sync('idle')
+        self.assertIsNone(self.call()['warning'])
+        self.assertEqual(self.settings['img'], '/image/cgnap.gif')
+        del self.files['cgdone.gif']
+        self.assertFalse(self.call('refresh')['follow'])

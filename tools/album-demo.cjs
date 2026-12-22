@@ -7,8 +7,12 @@ const renderer = vm.createContext({});
 for (const name of ['pet', 'display']) {
   vm.runInContext(readFileSync(path.join(__dirname, '../preview', name + '.js'), 'utf8'), renderer);
 }
+const pose = process.argv[2];
+if (pose && !['idle','working','waiting','done','offline'].includes(pose)) {
+  throw Error('Unknown album pose');
+}
 const frames = [];
-for (let t = 0; t < 16; t++) {
+for (let t = 0; t < (pose ? 8 : 16); t++) {
   const pixels = Buffer.alloc(240 * 240 * 3);
   function box(x, y, w, h, color) {
     const left = Math.max(0, x), right = Math.min(240, x + w);
@@ -18,7 +22,9 @@ for (let t = 0; t < 16; t++) {
       pixels.fill(rgb, 3 * (240*row + left), 3 * (240*row + right));
     }
   }
-  renderer.drawPanel(box, {...renderer.getView('working', null), greeting: true}, t, '');
+  const view = renderer.getView(pose || 'working', null);
+  const tick = ['idle','waiting','offline'].includes(pose) ? t*2 : t;
+  renderer.drawPanel(box, {...view, greeting: !pose, album: !!pose}, tick, '');
   frames.push(Buffer.from('P6\n240 240\n255\n'), pixels);
 }
 process.stdout.write(Buffer.concat(frames));

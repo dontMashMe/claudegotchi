@@ -25,11 +25,11 @@ The launcher creates the Playground and adds two project-local components. It le
 - **Activity.** `Playground/.claude/settings.local.json` maps each [Claude Code hook](https://code.claude.com/docs/en/hooks) to a command. Claude runs Python with the absolute path to [signal_pet.py](desktop/signal_pet.py), the output file and the fixed event name as arguments. The script drains stdin without parsing it and atomically replaces `Claudegotchi-Test/last-event` with that name. Keep the repo in place.
 - **Plan limits.** The helper adds [a small mod](desktop/usage-mod/hooks/register.js) in `Playground/.claude/skills/claudegotchi-usage/` on launch. Claude Code [loads project plugins](https://code.claude.com/docs/en/plugins/loading#plugins-shared-through-a-repository) in a trusted directory when policy permits. The mod observes [session.measure](https://github.com/anthropics/claude-code/blob/main/mods/types/claude-code.d.ts) and passes the event through unchanged. It writes only the five-hour and seven-day percentages and optional reset times to `Claudegotchi-Test/claudegotchi-usage.json`. It does not read tokens, call a usage endpoint, or derive plan limits from context size or cost.
 
-The browser requests `/activity` twice per second from a read-only server bound to 127.0.0.1 on a random port. The helper sends the latest pose, event name, stale flag and validated plan readings. Other processes on the computer can read these values if they know the port. No raw Claude payloads, prompts, responses or session IDs are saved or forwarded.
+The browser requests `/activity` twice per second from a server bound to 127.0.0.1 on a random port. The helper sends the latest pose, event name, stale flag and validated plan readings. Other processes on the computer can read these values if they know the port. No raw Claude payloads, prompts, responses or session IDs are saved or forwarded.
 
 ### Reading live usage
 
-[Claude Code mods](https://code.claude.com/docs/en/plugins/mods/overview) run in local Desktop Code sessions. A reading comes from Claude Code when it measures a session, so no additional requests are sent to Anthropic. A dash means the window is unavailable. Zero is a real reading. Each window expires at its own reset time. The helper also hides readings older than ten minutes, from before the helper started, or while offline. The browser card shows fractional percentages and local reset times. The 240 × 240 display rounds down to avoid reporting 100% early.
+[Claude Code mods](https://code.claude.com/docs/en/plugins/mods/overview) run in local Desktop Code sessions. A reading comes from Claude Code when it measures a session, so no additional requests are sent to Anthropic. A dash means the window is unavailable. Zero is a real reading. Each window expires at its own reset time. The helper also hides readings older than ten minutes, from before the helper started, or while offline. The browser card shows fractional percentages and local reset times. The 240 × 240 browser preview rounds down to avoid reporting 100% early.
 
 If the card keeps waiting after a reply, check `/plugin` for `claudegotchi-usage@skills-dir` and `/status` for the Code tab version and managed settings. A fresh measurement with **no active usage windows** means the mod ran but received no usable plan limits. Activity continues independently. If a custom plugin already occupies that directory the helper leaves it alone. Use a fresh `--home` to test without replacing it.
 
@@ -65,7 +65,7 @@ Silence is a heuristic. A long response or idle session can look offline. The ne
 
 1. Settle the character and layout. The renderer draws at 240 × 240 and advances every 125 ms. The pet uses integer coordinates, up to eight frames per pose and a small shared palette. The page doubles each sprite pixel. A firmware port will need to choose a sprite scale and background strategy that fit the actual display and memory budget.
 2. The recipient primarily uses Claude Desktop’s Code tab on macOS. Check whether local hooks are permitted on the work Mac before testing there. On Windows, check permission waits, completion, cancellation and reconnection individually.
-3. Verify stock album playback and local network access. Then test switching between preloaded GIFs on activity changes. The current helper serves a browser only.
+3. Test the five poses on the Ultra manually, then enable **Follow Claude** and compare the TV with the browser during a local Code session.
 4. Compare both reported plan windows with the account usage screen after a real reply. Check reset times and missing windows independently.
 
 ## Firmware shortlist
@@ -84,15 +84,38 @@ Retain copyright and permission notices when reusing MIT code. Verify licenses, 
 
 ## SmallTV-Ultra setup
 
-The owner reported `SmallTV-Ultra` with `Ultra-V9.0.55` on 22 December 2026 and uploaded [cat.gif](preview/cat.gif). Full-screen playback still needs confirmation. This is a standalone animation with no live readings.
+The owner confirmed `SmallTV-Ultra` with `Ultra-V9.0.55` on 22 December 2026. The stock browser uploader listed [kitty.gif](preview/kitty.gif) at 0 KB. The owner confirmed that the same animation played after a direct upload as `purr.gif`.
 
 1. While connected to the TV hotspot, open [Network](http://192.168.4.1/network.html), choose **Scan**, select a trusted 2.4 GHz network and save its password on the device. For gift testing, use a temporary private network if the device should leave without your home credentials.
 2. Watch for the new local IP on the TV after it restarts. Reconnect your PC to the same LAN. Open `http://<new-IP>/v.json` and check for the same model and firmware. Guest network isolation can prevent access.
-3. On the TV web console choose **Photo Album** in Settings, disable automatic theme switching and turn off automatic picture rotation in Pictures. Select `cat.gif` and check the animation fills the screen. Keep the existing firmware.
+3. On the TV web console choose **Photo Album** in Settings, disable automatic theme switching and turn off automatic picture rotation in Pictures. Keep the existing firmware.
 
 These steps follow the [GeekMagic Ultra V9.0.30 manual](https://ae01.alicdn.com/kf/S6be95391524e45e283949813b461bdafH.pdf). Labels may differ on V9.0.55. The [manufacturer's Ultra repository](https://github.com/GeekMagicClock/smalltv-ultra) links to stock photo album integrations.
 
-To regenerate the test with Node and ImageMagick 6 in Bash, run the following from the project directory.
+### Control the TV from Claudegotchi
+
+Restart the helper with [Start-Windows.cmd](Start-Windows.cmd) or `python3 -I desktop/companion.py` on Mac. Open **SmallTV** in the helper page. Opening `index.html` directly runs the simulator only.
+
+1. Enter the TV’s current local IP or settings URL and choose **Connect**. This reads the model, settings, album and free space. The IP lasts for this helper run. Click the IP to open the stock settings. Use **Refresh** after making changes there.
+2. Select **Use album** if offered. Leave automatic theme switching and picture rotation off in the stock controls. Use the album menu and **Show** to select an existing GIF or JPEG with a simple filename. The brightness slider sends a change only on **Apply**. The minimum is 11% because [some Ultra versions behave erratically near zero](https://github.com/GeekMagicClock/smalltv-ultra/issues/198).
+3. Click **Prepare 5 animations**. The helper adds only missing loops (about 195 KB combined), then compares each download with its original. It leaves existing files alone. On a new helper run, repeat this step to verify the existing copies. If a name conflicts, check that file in the stock Pictures tab.
+4. Choose **Nap**, **Work**, **Wait**, **Done** or **Offline** to test a loop on the TV. The large browser preview still follows Claude. Select **Follow Claude** for automatic switching. Send a prompt in the local Playground and watch the cat type, celebrate and fall asleep.
+5. To return to the Christmas greeting, click **Stop following**, choose `purr.gif` and click **Show**. Disconnecting or stopping the helper leaves the last loop playing.
+
+The Python helper follows the latest activity even if you close the browser. It sends a filename when the pose changes, retries a failed switch after ten seconds, and never uploads during a hook. The TV displays pre-rendered loops. The live clock, plan readings and usage-based expressions stay in the browser. The helper cannot detect a reboot while a pose stays unchanged. Stop and restart following to resend it.
+
+Device commands use same-origin JSON requests to the loopback helper. The helper accepts private IPv4 addresses, checks the Ultra model and uses fixed stock routes. The TV itself uses local HTTP, so use a trusted network. No network configuration, deletion or firmware updates are exposed in this panel.
+
+Developers can regenerate the bundled loops with `python3 tools/build_album.py` using Node and ImageMagick 6. The build compares decoded pixels with the source frames. Running the helper only needs Python.
+
+### Test a direct GIF upload
+
+From the PC that can open the TV settings, double-click [Upload-TV.cmd](Upload-TV.cmd) and enter the TV IP. On macOS or Linux, run `python3 -I tools/check_tv.py --upload`. The script uses the [stock Ultra album endpoints](https://github.com/adrienbrault/geekmagic-hacs/blob/main/docs/devices/README.md) to send `preview/kitty.gif` directly as `purr.gif`. If that name appears in the album, the script checks the existing file without uploading again. It requests display only after an exact byte comparison. [Check-TV.cmd](Check-TV.cmd) remains read-only.
+
+- If you see **Verified purr.gif** (42,144 bytes), check that the cat animates. If the screen stays unchanged, use **Pictures > RELOAD**, then **SET** beside `purr.gif`. Confirm Photo Album is active.
+- If verification fails, check the size of `purr.gif` in **Pictures > RELOAD**. Keep the console output, including free space, upload status and download byte count. A failed download alone cannot establish what the TV stored.
+
+To regenerate the larger `cat.gif` with Node and ImageMagick 6 in Bash, run the following from the project directory.
 
 ```bash
 node tools/album-demo.cjs | convert -delay 13 -dispose None ppm:- -loop 0 -interlace none preview/cat.gif
@@ -111,4 +134,4 @@ Run `node tests/preview.test.js`, `node tests/usage.test.mjs`, `python3 -B -m un
 - **Windows, 15 December 2026.** The project owner confirmed that a live Claude Desktop Code event appeared under **Latest event** and the cat changed animation. Individual event types were not recorded.
 - **Automated checks under WSL.** Node 24.13.0 and Python 3.12.3 tests exercised the generated hook commands with synthetic input, a simulated HTTP request stream and a minimal DOM with mock fetch responses. Frames were inspected at 240 × 240 and enlarged. The WSL CLI reported 2.1.333. The Code tab has its own version.
 - **Usage checks.** Claude Code 2.1.333 recognized the generated plugin via `--plugin-dir`. Its native `plugin validate` and `plugin test` subprocesses did not return reports in the sandbox. Node exercised the mod with synthetic measurements, including a write to a temporary Playground, and Python read the resulting JSON.
-- **Still unverified.** Real subscription readings in Desktop, native macOS operation, firmware builds, device communication and the physical display.
+- **Still unverified.** Real subscription readings in Desktop, native macOS operation, firmware builds, brightness changes and automatic switching on physical hardware. Tests use a simulated TV for the SmallTV panel.

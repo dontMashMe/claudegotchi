@@ -9,6 +9,7 @@
   <script defer src="preview/pet.js"></script>
   <script defer src="preview/display.js"></script>
   <script defer src="preview/simulator.js"></script>
+  <script defer src="preview/tv.js"></script>
 </head>
 <body>
   <header>
@@ -52,24 +53,77 @@
         </div>
       </div>
       <div class="live-panel">
-        <h2>Claude Code</h2>
-        <p id="connection" role="status">Connecting to helper…</p>
-        <div class="signal">
-          Latest event
-          <strong id="event">None yet</strong>
+        <div class="panel-switch" role="group" aria-label="Companion controls">
+          <button id="activityTab" aria-pressed="true" aria-controls="activityPanel">Activity</button>
+          <button id="tvTab" aria-pressed="false" aria-controls="tvPanel">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="14" rx="3"/><path d="M8 21h8M12 18v3"/></svg>
+            SmallTV
+          </button>
         </div>
-        <h2>Plan usage</h2>
-        <div class="plan-window">
-          <div class="row">5-hour window <strong id="five_hour">—</strong></div>
-          <progress id="five_hourBar" max="100" aria-label="5-hour usage" hidden></progress>
-          <span id="five_hourReset"></span>
+        <div id="activityPanel">
+          <h2>Claude Code</h2>
+          <p id="connection" role="status">Connecting to helper…</p>
+          <div class="signal">
+            Latest event
+            <strong id="event">None yet</strong>
+          </div>
+          <h2>Plan usage</h2>
+          <div class="plan-window">
+            <div class="row">5-hour window <strong id="five_hour">—</strong></div>
+            <progress id="five_hourBar" max="100" aria-label="5-hour usage" hidden></progress>
+            <span id="five_hourReset"></span>
+          </div>
+          <div class="plan-window">
+            <div class="row">Weekly <strong id="seven_day">—</strong></div>
+            <progress id="seven_dayBar" max="100" aria-label="Weekly usage" hidden></progress>
+            <span id="seven_dayReset"></span>
+          </div>
+          <small id="usageNote">Open a new local Code session in Playground and send a prompt.</small>
         </div>
-        <div class="plan-window">
-          <div class="row">Weekly <strong id="seven_day">—</strong></div>
-          <progress id="seven_dayBar" max="100" aria-label="Weekly usage" hidden></progress>
-          <span id="seven_dayReset"></span>
+        <div id="tvPanel" hidden>
+          <form id="tvConnect">
+            <h2>Connect your SmallTV</h2>
+            <p>Use the address shown on your Ultra at startup. Your computer needs to be on the same network.</p>
+            <label for="tvAddress">TV IP or settings URL</label>
+            <input id="tvAddress" placeholder="192.168.x.x" required maxlength="200" autocomplete="off" spellcheck="false">
+            <button class="primary">Connect</button>
+          </form>
+          <fieldset id="tvControls" hidden>
+            <div class="row">
+              <h2>SmallTV Ultra</h2>
+              <button id="tvRefresh">Refresh</button>
+            </div>
+            <div class="row">
+              <a id="tvSettings" target="_blank" rel="noopener noreferrer"></a>
+              <button id="tvDisconnect">Disconnect</button>
+            </div>
+            <div id="tvDetails"></div>
+            <div class="tv-section">
+              <label class="row" for="tvBrightness">Brightness <output id="tvLevel" for="tvBrightness"></output></label>
+              <div class="row">
+                <input type="range" id="tvBrightness" min="11" max="100">
+                <button id="tvApply">Apply</button>
+              </div>
+              <div class="row">
+                <label for="tvFiles">Photo Album</label>
+                <button id="tvAlbum">Use album</button>
+              </div>
+              <div class="row">
+                <select id="tvFiles"></select>
+                <button id="tvShow">Show</button>
+              </div>
+              <div id="tvRotation" hidden>Turn off automatic picture rotation in the TV’s Pictures tab.</div>
+            </div>
+            <div class="tv-section">
+              <h2>Cat animations</h2>
+              <div id="tvPoses" role="group" aria-label="Show a pose on the TV"></div>
+              <button id="tvPrepare" class="primary">Prepare 5 animations</button>
+              <button id="tvFollow" class="primary" hidden>Follow Claude</button>
+              <div id="tvHint"></div>
+            </div>
+          </fieldset>
+          <div id="tvMessage" role="status"></div>
         </div>
-        <small id="usageNote">Open a new local Code session in Playground and send a prompt.</small>
       </div>
       <div class="mock-panel">
         <h2 id="activity">Activity</h2>

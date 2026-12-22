@@ -130,9 +130,9 @@ function drawPanel(box, view, t, clock) {
       box((i%2?158:14)+i*17%66,y,4,6,[mint,pink,gold][i%3]);
     }
   }
-  if (view.greeting) {
+  if (view.greeting || view.album) {
     // Standalone album loop. No clock, connection or subscription claims.
-    label('Merry Christmas!',null,190,2);
+    label(view.album ? titles[pose] : 'Merry Christmas!',null,190,2);
     const y = t%8 < 4 ? 214 : 216;
     box(113,y,6,2,pink);
     box(121,y,6,2,pink);
