@@ -1,0 +1,5 @@
+{
+  "name": "claudegotchi-usage",
+  "description": "Pass five-hour and weekly Claude plan usage to the local Claudegotchi preview.",
+  "version": "0.1.0"
+}

@@ -1,0 +1,114 @@
+# Claudegotchi
+
+For the **offline simulator**, double-click [index.html](index.html) in Finder or File Explorer. Keep the `preview` folder next to it. The page runs offline in a modern browser. It needs no server, packages, Claude account, or hardware.
+
+![Short mock sequence with a calico typing, waving, celebrating and sleeping in the snow](preview/demo.gif)
+
+The time in the interactive preview is your PC's local time. Everything else is simulated. The winter scene and scarf-wearing cat are a first draft. The enclosure is illustrative.
+
+## Try Claude Desktop on your own PC
+
+Use **[Start-Windows.cmd](Start-Windows.cmd)** for the local helper. It needs native Windows Python 3.10+ and a recent Claude Desktop with access to the [Code tab](https://code.claude.com/docs/en/desktop). The helper uses only the Python standard library. It does not sign in to Claude or use a separate API key. Real prompts use your normal Claude account.
+
+1. Double-click `Start-Windows.cmd` from File Explorer. Run it on Windows itself for a native Windows Code session. Keep its console open. If the browser does not open, use the local URL printed there. Look for **Local hooks** in the header.
+2. In Claude Desktop, select **Code** and start a **local** session in the exact folder printed in the console, normally `%USERPROFILE%\Claudegotchi-Test\Playground`. Avoid cloud, SSH, WSL and separate worktrees for this first test. Review the [project-local hook settings](https://code.claude.com/docs/en/settings) and accept the folder trust prompt if you trust the scripts.
+3. Try “Write a 200-word story about a cat learning to code. Don't use tools.” Watch for **Working**, then **All done!** for three seconds, then **Napping**. A permission prompt can trigger **Needs input**. The helper never answers it. You can also use the Claude Code CLI in this folder.
+4. Check **Plan usage** after Claude replies. On an existing setup, stop the old helper, launch the updated one and open a **new local session** in the same Playground. If the mod is missing in `/plugin`, try `/reload-plugins` after reviewing the project and accepting the trust prompt.
+5. Stop the helper with Ctrl+C. The project hooks and usage mod remain active in that folder. To remove them, close the test session and remove the generated `Playground/.claude/skills/claudegotchi-usage/`, `Playground/.claude/settings.local.json` and the two files `last-event` and `claudegotchi-usage.json` next to Playground. Check for local edits first. You can instead remove the entire `Claudegotchi-Test` folder if you have no work to keep there.
+
+On an authorized **Mac**, run `python3 -I desktop/companion.py` from the repository. Open `~/Claudegotchi-Test/Playground` locally in Code. The helper uses the same scripts on both platforms. This test covers Claude Code sessions only. It cannot observe ordinary Chat or Cowork conversations. Follow workplace policy before installing or enabling anything on a work laptop.
+
+### What the helper sees
+
+The launcher creates the Playground and adds two project-local components. It leaves global Claude settings, existing activity hooks and the terminal status line alone.
+
+- **Activity.** `Playground/.claude/settings.local.json` maps each [Claude Code hook](https://code.claude.com/docs/en/hooks) to a command. Claude runs Python with the absolute path to [signal_pet.py](desktop/signal_pet.py), the output file and the fixed event name as arguments. The script drains stdin without parsing it and atomically replaces `Claudegotchi-Test/last-event` with that name. Keep the repo in place.
+- **Plan limits.** The helper adds [a small mod](desktop/usage-mod/hooks/register.js) in `Playground/.claude/skills/claudegotchi-usage/` on launch. Claude Code [loads project plugins](https://code.claude.com/docs/en/plugins/loading#plugins-shared-through-a-repository) in a trusted directory when policy permits. The mod observes [session.measure](https://github.com/anthropics/claude-code/blob/main/mods/types/claude-code.d.ts) and passes the event through unchanged. It writes only the five-hour and seven-day percentages and optional reset times to `Claudegotchi-Test/claudegotchi-usage.json`. It does not read tokens, call a usage endpoint, or derive plan limits from context size or cost.
+
+The browser requests `/activity` twice per second from a read-only server bound to 127.0.0.1 on a random port. The helper sends the latest pose, event name, stale flag and validated plan readings. Other processes on the computer can read these values if they know the port. No raw Claude payloads, prompts, responses or session IDs are saved or forwarded.
+
+### Reading live usage
+
+[Claude Code mods](https://code.claude.com/docs/en/plugins/mods/overview) run in local Desktop Code sessions. A reading comes from Claude Code when it measures a session, so no additional requests are sent to Anthropic. A dash means the window is unavailable. Zero is a real reading. Each window expires at its own reset time. The helper also hides readings older than ten minutes, from before the helper started, or while offline. The browser card shows fractional percentages and local reset times. The 240 × 240 display rounds down to avoid reporting 100% early.
+
+If the card keeps waiting after a reply, check `/plugin` for `claudegotchi-usage@skills-dir` and `/status` for the Code tab version and managed settings. A fresh measurement with **no active usage windows** means the mod ran but received no usable plan limits. Activity continues independently. If a custom plugin already occupies that directory the helper leaves it alone. Use a fresh `--home` to test without replacing it.
+
+Use **one local session** for now. Latest event wins and rapid changes may fall between half-second polls. [Hook meanings](https://code.claude.com/docs/en/hooks) guide the following display rules.
+
+| Event | Pose |
+| --- | --- |
+| SessionStart | Idle |
+| UserPromptSubmit, PostToolUse, PostToolUseFailure | Working |
+| PermissionRequest | Waiting until the next event |
+| Stop | Celebrate the end of the response, then idle. A tool finishing does not trigger this. |
+| StopFailure, optional Interrupt | Idle with an error or interruption note in the browser |
+| SessionEnd, helper unreachable, or ten minutes without a fresh event | Offline |
+
+Silence is a heuristic. A long response or idle session can look offline. The next hook refreshes the display. Restarting the helper uses a new URL and waits for fresh events.
+
+### Troubleshooting
+
+- If the launcher closes, check `python --version` in Windows PowerShell. Run `python -I desktop/companion.py --check` from this repository to run all nine commands with synthetic input in a temporary directory. This does not open a port, contact Claude or require a subscription. If you have the Python launcher, `py -3` also works.
+- No activity? Confirm the folder, the **Local hooks** badge and the local Code environment. Start a new session. Check the [Code tab version](https://code.claude.com/docs/en/desktop#claude-code-version-in-the-code-tab) with `/status`. Use a current client supporting command-hook `args` and `onFailure`. Organization policy can disable hooks.
+- [Interrupt](https://code.claude.com/docs/en/hooks#interrupt) requires Claude Code 2.1.335+. It is off by default. To test it on a supported build, run `python -I desktop/companion.py --interrupt --home ~/Claudegotchi-Interrupt` and use the new folder shown. Without that hook, a cancelled turn may still show Working until another event or the stale timeout.
+- If Python or the repo moved, choose a fresh folder with `--home ~/Claudegotchi-New`. The helper refuses to replace conflicting settings. Use `--no-browser` to print the URL without opening it.
+
+## Offline controls
+
+- **Case** defaults to a warm yellow estimate of the ordered shell. Pause the animation and switch between Yellow and Ivory to compare the same frame, or see the [side-by-side mockup](preview/cases.png). The actual plastic and panel colours still need checking in person.
+- **Play demo** loops through boot, sleep, work, waiting for input, completion, and connection loss. Select any activity to take over. Boot and Done return to Idle after 2.5 and 3 seconds.
+- **Usage** turns both mock readings on or off. Offline hides them even when the sliders hold values. Move either slider to 80% to see a sweat drop. Try 100% in Idle, then select Waiting to see how an input request takes priority.
+- **1×** targets 240 CSS pixels at 100% browser zoom. **2×** enlarges the same pixels and fits smaller windows. Neither simulates physical panel size or colour. Pause freezes the clock and animation for inspection. Reduced-motion mode starts paused.
+- Edit [pet.js](preview/pet.js) for poses and colours, [display.js](preview/display.js) for the scene, bitmap lettering and status rules, or [simulator.js](preview/simulator.js) for timing and mock controls. Refresh the page to see changes. The GIF above is a recorded sample.
+
+## Remaining gift checks
+
+1. Settle the character and layout. The renderer draws at 240 × 240 and advances every 125 ms. The pet uses integer coordinates, up to eight frames per pose and a small shared palette. The page doubles each sprite pixel. A firmware port will need to choose a sprite scale and background strategy that fit the actual display and memory budget.
+2. The recipient primarily uses Claude Desktop’s Code tab on macOS. Check whether local hooks are permitted on the work Mac before testing there. On Windows, check permission waits, completion, cancellation and reconnection individually.
+3. Verify stock album playback and local network access. Then test switching between preloaded GIFs on activity changes. The current helper serves a browser only.
+4. Compare both reported plan windows with the account usage screen after a real reply. Check reset times and missing windows independently.
+
+## Firmware shortlist
+
+The device reports SmallTV-Ultra running Ultra-V9.0.55. Try the stock photo album first. The exact chip and flash layout remain unverified. The following is a review of public documentation on 15 December 2026. No upstream firmware, tray code, or art is bundled.
+
+| Candidate | Fit and caveats |
+| --- | --- |
+| [cc-monitor](https://github.com/toffysoft/cc-monitor) · MIT | First firmware choice for a matching ESP-12F SmallTV with 4 MB flash and 240 × 240 ST7789. [Release 1.0.1](https://github.com/toffysoft/cc-monitor/releases/tag/v1.0.1) documents usage-driven poses. Evaluate the sprite packer and offline screen preview separately from the Windows tray. The documented API takes usage figures. Explicit activity needs a change. The stock routes, including updates, are unauthenticated. |
+| [claude-smalltv-pets](https://github.com/kkarkos/claude-smalltv-pets) · MIT | First choice to inspect for a confirmed classic ESP32 SmallTV Pro with 8 MB and touch button. Already activity-aware. [Changelog](https://github.com/kkarkos/claude-smalltv-pets/blob/main/CHANGELOG.md) covers the pet and plugin. Disable device approvals and review the data sent before use. |
+| [smalltv-mod](https://github.com/giovi321/smalltv-mod) · WTFPL | Strong board identification reference, including C2 variants and differing Ultra update limits. Broader than this gift needs. Check bundled asset terms separately. |
+| [smalltv-claude-monitor](https://github.com/tasocuk/smalltv-claude-monitor) · MIT | ESP8266 Ultra dashboard with a Python agent. Its optional usage path depends on an undocumented endpoint. |
+| [claude-desktop-buddy](https://github.com/anthropics/claude-desktop-buddy) · [MIT with art exclusions](https://github.com/anthropics/claude-desktop-buddy/blob/main/LICENSE) | Bluetooth reference for M5StickCPlus. Needs other drivers on a SmallTV. |
+
+Retain copyright and permission notices when reusing MIT code. Verify licenses, bundled assets, source and current commits at the pinned revision before importing. GitHub did not expose all commit histories or source files to this environment.
+
+## SmallTV-Ultra setup
+
+The owner reported `SmallTV-Ultra` with `Ultra-V9.0.55` on 22 December 2026 and uploaded [cat.gif](preview/cat.gif). Full-screen playback still needs confirmation. This is a standalone animation with no live readings.
+
+1. While connected to the TV hotspot, open [Network](http://192.168.4.1/network.html), choose **Scan**, select a trusted 2.4 GHz network and save its password on the device. For gift testing, use a temporary private network if the device should leave without your home credentials.
+2. Watch for the new local IP on the TV after it restarts. Reconnect your PC to the same LAN. Open `http://<new-IP>/v.json` and check for the same model and firmware. Guest network isolation can prevent access.
+3. On the TV web console choose **Photo Album** in Settings, disable automatic theme switching and turn off automatic picture rotation in Pictures. Select `cat.gif` and check the animation fills the screen. Keep the existing firmware.
+
+These steps follow the [GeekMagic Ultra V9.0.30 manual](https://ae01.alicdn.com/kf/S6be95391524e45e283949813b461bdafH.pdf). Labels may differ on V9.0.55. The [manufacturer's Ultra repository](https://github.com/GeekMagicClock/smalltv-ultra) links to stock photo album integrations.
+
+To regenerate the test with Node and ImageMagick 6 in Bash, run the following from the project directory.
+
+```bash
+node tools/album-demo.cjs | convert -delay 13 -dispose None ppm:- -loop 0 -interlace none preview/cat.gif
+```
+
+## Before any firmware change
+
+Check the order SKU, model label, stock firmware version and update page, MCU, flash capacity/layout, display controller and pins. Confirm the exact board's backup and recovery path with the owner before flashing. USB-C may only carry power. Similar enclosures can require different images.
+
+For a matching cc-monitor target the documented split is roughly 1 MB sketch, 1 MB OTA staging and 2 MB LittleFS. First pin and build the unmodified firmware and filesystem separately, run upstream native tests and its animation preview, and check sizes. Then adapt the artwork and activity mapping. Keep any unauthenticated endpoints on an isolated trusted network. Test actual colour, orientation, legibility, frame rate, reconnect and recovery on hardware.
+
+## Verification
+
+Run `node tests/preview.test.js`, `node tests/usage.test.mjs`, `python3 -B -m unittest discover -s tests -v` and `python3 -I desktop/companion.py --check`. Node is only needed for development tests.
+
+- **Windows, 15 December 2026.** The project owner confirmed that a live Claude Desktop Code event appeared under **Latest event** and the cat changed animation. Individual event types were not recorded.
+- **Automated checks under WSL.** Node 24.13.0 and Python 3.12.3 tests exercised the generated hook commands with synthetic input, a simulated HTTP request stream and a minimal DOM with mock fetch responses. Frames were inspected at 240 × 240 and enlarged. The WSL CLI reported 2.1.333. The Code tab has its own version.
+- **Usage checks.** Claude Code 2.1.333 recognized the generated plugin via `--plugin-dir`. Its native `plugin validate` and `plugin test` subprocesses did not return reports in the sandbox. Node exercised the mod with synthetic measurements, including a write to a temporary Playground, and Python read the resulting JSON.
+- **Still unverified.** Real subscription readings in Desktop, native macOS operation, firmware builds, device communication and the physical display.

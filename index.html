@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Claudegotchi · Display preview</title>
+  <link rel="stylesheet" href="preview/style.css">
+  <script defer src="preview/pet.js"></script>
+  <script defer src="preview/display.js"></script>
+  <script defer src="preview/simulator.js"></script>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <svg width="37" height="32" viewBox="0 0 18 16" shape-rendering="crispEdges" aria-hidden="true">
+        <path fill="#352941" d="M1 1h3v1h2v2h6V2h2V1h3v6h1v5h-1v2h-3v1H4v-1H1v-2H0V7h1z"/>
+        <path fill="#fff1cb" d="M2 2h2v1h1v2h8V3h1V2h2v6h1v4h-1v1h-2v1H4v-1H2v-1H1V8h1z"/>
+        <path fill="#fa9a58" d="M2 2h2v1h1v2h2v2H5v1H2zm9 3h2v2h-2z"/>
+        <path fill="#352941" d="M5 8h1v2H5zm7 0h1v2h-1zm-5 3h2v1H7zm2-1h1v1H9zm1 1h1v1h-1z"/>
+        <path fill="#ff91a4" d="M3 10h2v1H3zm10 0h2v1h-2z"/>
+      </svg>
+      <h1>Claudegotchi</h1>
+    </div>
+    <span class="tag" id="source">Mock data</span>
+  </header>
+  <main>
+    <section class="stage" aria-label="Device preview">
+      <div class="device" id="device">
+        <div class="glass">
+          <canvas width="240" height="240" id="screen" role="img" aria-label="Animated companion"></canvas>
+        </div>
+        <div class="chin" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+      </div>
+      <div class="toolbar">
+        <span class="dimensions">240 × 240</span>
+        <div class="scale" role="group" aria-label="Display scale">
+          <button data-scale="1" aria-pressed="false">1×</button>
+          <button data-scale="2" aria-pressed="true">2×</button>
+        </div>
+        <button id="pause" aria-label="Pause animation" title="Pause animation">
+          <svg viewBox="0 0 24 24"><path class="pause" d="M8 5v14m8-14v14" stroke-width="4"/><path class="play" d="M6 4l13 8-13 8z" fill="currentColor"/></svg>
+        </button>
+      </div>
+    </section>
+    <section class="controls" aria-label="Simulator controls">
+      <div class="row case-row">
+        <h2 id="caseLabel">Case</h2>
+        <div class="cases" role="group" aria-labelledby="caseLabel">
+          <button data-case="yellow" aria-pressed="true">Yellow</button>
+          <button data-case="ivory" aria-pressed="false">Ivory</button>
+        </div>
+      </div>
+      <div class="live-panel">
+        <h2>Claude Code</h2>
+        <p id="connection" role="status">Connecting to helper…</p>
+        <div class="signal">
+          Latest event
+          <strong id="event">None yet</strong>
+        </div>
+        <h2>Plan usage</h2>
+        <div class="plan-window">
+          <div class="row">5-hour window <strong id="five_hour">—</strong></div>
+          <progress id="five_hourBar" max="100" aria-label="5-hour usage" hidden></progress>
+          <span id="five_hourReset"></span>
+        </div>
+        <div class="plan-window">
+          <div class="row">Weekly <strong id="seven_day">—</strong></div>
+          <progress id="seven_dayBar" max="100" aria-label="Weekly usage" hidden></progress>
+          <span id="seven_dayReset"></span>
+        </div>
+        <small id="usageNote">Open a new local Code session in Playground and send a prompt.</small>
+      </div>
+      <div class="mock-panel">
+        <h2 id="activity">Activity</h2>
+        <div class="states" role="group" aria-labelledby="activity">
+          <button data-state="idle">
+            <svg viewBox="0 0 24 24"><path d="M20.5 14.5A9 9 0 0 1 9.5 3.4a9 9 0 1 0 11 11.1Z"/><path d="M16 3v6m-3-3h6"/></svg>Idle
+          </button>
+          <button data-state="working" aria-pressed="true">
+            <svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="13" rx="2"/><path d="M2 20h20M8 8l2.5 2.5L8 13m5 0h3"/></svg>Working
+          </button>
+          <button data-state="waiting">
+            <svg viewBox="0 0 24 24"><path d="M18 9a6 6 0 1 0-12 0c0 5-2 5-2 8h16c0-3-2-3-2-8M10 20q2 2 4 0M3 4l-2 3m20-3 2 3"/></svg>Waiting
+          </button>
+          <button data-state="done">
+            <svg viewBox="0 0 24 24"><path d="m3 21 4-13 9 9zM8 19l-3-4m6-10 1-3m4 6 4-4m-1 9 3-1m-6-9h.1M21 8h.1"/></svg>Done
+          </button>
+          <button data-state="offline">
+            <svg viewBox="0 0 24 24"><path d="M3 3l18 18M2 9a16 16 0 0 1 4-2m4-1a15 15 0 0 1 12 3M5 13a10 10 0 0 1 5-2m6 0 3 2M8 17a6 6 0 0 1 8 0m-4 3h.1"/></svg>Offline
+          </button>
+          <button data-state="boot">
+            <svg viewBox="0 0 24 24"><path d="M12 2v10M6 5a9 9 0 1 0 12 0"/></svg>Boot
+          </button>
+        </div>
+        <div class="usage">
+          <label class="row"><span class="heading">Usage</span><input id="usage" type="checkbox" role="switch" checked></label>
+          <label class="row" for="session">5-hour session <output id="sessionValue" for="session">42%</output></label>
+          <input id="session" type="range" min="0" max="100" value="42">
+          <label class="row" for="week">Weekly <output id="weekValue" for="week">18%</output></label>
+          <input id="week" type="range" min="0" max="100" value="18">
+        </div>
+        <button id="demo" aria-pressed="false">
+          <svg viewBox="0 0 24 24"><path d="M6 4l13 8-13 8z" class="play" fill="currentColor"/><rect x="5" y="5" width="14" height="14" rx="2" class="stop" fill="currentColor"/></svg>
+          <span id="demoText">Play demo</span>
+        </button>
+      </div>
+      <span class="sr" id="status" role="status"></span>
+    </section>
+  </main>
+  <noscript>Enable JavaScript to run the preview.</noscript>
+</body>
+</html>
