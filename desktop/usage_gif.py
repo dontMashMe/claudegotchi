@@ -3,7 +3,9 @@ from functools import lru_cache
 from pathlib import Path
 import zlib
 
-SCENE = Path(__file__).resolve().parents[1] / 'preview/album/idle.zlib'
+SCENES = Path(__file__).resolve().parents[1] / 'preview/album'
+# Frame delays in hundredths of a second, matching tools/build_album.py. Order sets the marker.
+DELAYS = {'idle': 24, 'working': 13, 'waiting': 18, 'done': 13, 'offline': 24}
 SIZE = b'\xf0\x00\xf0\x00'
 HEADER = b'GIF89a' + SIZE + b'\xf5\x00\x00'  # 64 colours, global table
 FOOTER_COLORS = bytes.fromhex('201c40 514973 fff9ec 89f3d9 c2a3ff ffdc87 ff9fbc')
@@ -103,33 +105,37 @@ def compress(pixels):
     return blocks
 
 
-@lru_cache(maxsize=6)
-def render(values):
+@lru_cache(maxsize=12)
+def render(values, pose='idle'):
     if len(values) != 2 or any(v is not None and (type(v) is not int or not 0 <= v <= 100)
                                for v in values):
         raise ValueError('Invalid usage percentages')
-    template = zlib.decompress(SCENE.read_bytes())
+    template = zlib.decompress((SCENES / f'{pose}.zlib').read_bytes())
     frame_size = 240 * 176
     if len(template) != 168 + 8 * frame_size:
-        raise ValueError('Incomplete idle scene')
-    # Unused palette entry 63 records which two numbers can reproduce this file.
-    marker = bytes([0xc7, *(255 if v is None else v for v in values)])
+        raise ValueError(f'Incomplete {pose} scene')
+    # Unused palette entry 63 records which pose and numbers can reproduce this file.
+    marker = bytes([marker_id(pose), *(255 if v is None else v for v in values)])
     gif = bytearray(HEADER + template[:168] + FOOTER_COLORS + marker)
     gif.extend(b'!\xff\x0bNETSCAPE2.0\x03\x01\x00\x00\x00')
     panel = footer(values)
     for start in range(168, len(template), frame_size):
-        gif.extend(b'!\xf9\x04\x04\x18\x00\x00\x00,\x00\x00\x00\x00' + SIZE + b'\x00')
+        gif.extend(b'!\xf9\x04\x04' + bytes([DELAYS[pose]]) + b'\x00\x00\x00,\x00\x00\x00\x00' + SIZE + b'\x00')
         gif.extend(compress(template[start:start+frame_size] + panel))
     gif.append(0x3b)
     return bytes(gif)
 
 
-def identify(data):
+def marker_id(pose):
+    return 0xc7 + list(DELAYS).index(pose)
+
+
+def identify(data, pose='idle'):
     """Only allow reuse of a slot when the entire file can be reproduced."""
     marker = data[len(HEADER)+189:len(HEADER)+192]
-    if len(marker) != 3 or marker[0] != 0xc7:
+    if len(marker) != 3 or marker[0] != marker_id(pose):
         return None
     values = tuple(None if v == 255 else v for v in marker[1:])
-    if all(v is None or v <= 100 for v in values) and render(values) == data:
+    if all(v is None or v <= 100 for v in values) and render(values, pose) == data:
         return values
     return None

@@ -290,14 +290,10 @@ def check():
 
 
 def follow_tv(server, stop):
-    def current():
-        data = activity(server)
-        return data["pose"], usage_gif.readings(data.get("limits"))
-
     while not stop.wait(0.5):
         if server.tv.info.get("follow"):
             data = activity(server)
-            server.tv.sync(data["pose"], data.get("limits"), current)
+            server.tv.sync(data["pose"], data.get("limits"))
 
 
 def main():

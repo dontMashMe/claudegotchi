@@ -16,7 +16,20 @@ LOOPS = {'idle': 'cgnap.gif', 'working': 'cgwork.gif', 'waiting': 'cgwave.gif',
 IMAGE = re.compile(r'(?<![\w.-])[a-zA-Z0-9_-]{1,40}\.(?:gif|jpe?g)(?![\w.-])', re.I | re.ASCII)
 
 
-USAGE_SLOTS = ('cguse1.gif', 'cguse2.gif')
+# Two files per pose, so an update never overwrites the GIF that is playing.
+# Offline never shows readings. One file with dashes is enough.
+SLOTS = {'idle': ('cguse1.gif', 'cguse2.gif'), 'working': ('cguwk1.gif', 'cguwk2.gif'),
+         'waiting': ('cguwt1.gif', 'cguwt2.gif'), 'done': ('cgudn1.gif', 'cgudn2.gif'),
+         'offline': ('cguof1.gif',)}
+USAGE_SLOTS = tuple(name for names in SLOTS.values() for name in names)
+NO_USAGE = (None, None)
+USAGE_INTERVAL = 120
+
+
+def close_enough(shown, current):
+    """An older snapshot can stay up while its update waits, unless usage fell or jumped."""
+    return all(a == b or (a is not None and b is not None and 0 < b - a < 10)
+               for a, b in zip(shown, current))
 
 
 def same_bucket(previous, current):
@@ -81,9 +94,13 @@ class SmallTV:
         self.cancel_search = Event()
         self.previous = None
         self.retry_at = 0
-        self.last_slot = None
-        self.last_values = (None, None)
-        self.next_upload = 0
+        self.reset_usage()
+
+    def reset_usage(self):
+        self.snapshots = {}  # pose: (filename, values), verified on this TV
+        self.target = None  # Values that every active pose should show next
+        self.next_target = 0
+        self.usage_retry = {}  # pose: earliest time for another attempt
 
     def update(self, **changes):
         # HTTP readers can take a snapshot even during a slow upload.
@@ -102,8 +119,7 @@ class SmallTV:
             problem = 'Album unavailable. Check the TV network or refresh.'
 
         selected = unquote(str(settings.get('img', ''))).split('/')[-1]
-        if self.last_slot not in files:
-            self.last_slot = None
+        self.snapshots = {pose: item for pose, item in self.snapshots.items() if item[0] in files}
         data = dict(albumError=problem, files=[name for name in files if name.lower() not in USAGE_SLOTS],
                     selected=selected if selected in files else None,
                     brightness=read_brightness(send, settings), free=free_space(send),
@@ -158,7 +174,7 @@ class SmallTV:
         if isinstance(status, int) and not 200 <= status < 300:
             raise TVError('Request unconfirmed. Check the TV before trying again.')
         self.info = {}
-        self.last_slot = None
+        self.reset_usage()
         return {'acknowledged': status == 200 and body.strip().lower() not in (b'fail', b'failed', b'error')}
 
     def connect(self, host):
@@ -170,8 +186,8 @@ class SmallTV:
         if self.info.get('searching') and self.cancel_search.is_set():
             return {'cancelled': True}
         self.previous = host
-        self.last_slot = None
-        self.info = dict(address=host, usage=False, ready=False, follow=False,
+        self.reset_usage()
+        self.info = dict(address=host, usage=True, ready=False, follow=False,
                          version=version if re.fullmatch(r'[\w.-]{1,32}', version) else '') | settings
         return self.info
 
@@ -217,6 +233,7 @@ class SmallTV:
                 self.info = {}
                 return self.info
             if action == 'usage' and type(value) is bool:
+                self.usage_retry = {}
                 self.update(usage=value, usageError=None, usageStatus=None)
                 return self.info
             if action == 'stop':
@@ -254,16 +271,16 @@ class SmallTV:
                 raise TVError('Unsupported TV command or value.')
             return self.info
 
-    def usage_image(self, send, values):
-        """Keep two alternating files. Verify ownership again before every overwrite."""
+    def usage_image(self, send, pose, values):
+        """Store one snapshot. Verify ownership again before every overwrite."""
         listing = album(send).lower()
         empty, owned = [], []
-        for slot in USAGE_SLOTS:
+        for slot in SLOTS[pose]:
             if slot not in listing:
                 empty.append(slot)
                 continue
             status, data = send('/image/' + slot)
-            found = usage_gif.identify(data) if status == 200 else None
+            found = usage_gif.identify(data, pose) if status == 200 else None
             if found == values:
                 return slot
             if found is not None:
@@ -272,60 +289,76 @@ class SmallTV:
         if not available:
             raise TVError('Usage GIFs could not be verified. Existing files were left alone.')
         active = self.info.get('last') or self.info.get('selected')
-        slot = next((s for s in available if s != active and s != self.last_slot), available[0])
-        gif = usage_gif.render(values)
+        previous = self.snapshots.get(pose, (None,))[0]
+        slot = next((s for s in available if s not in (active, previous)), available[0])
+        gif = usage_gif.render(values, pose)
         free = free_space(send)
         if free is not None and free < len(gif):
             raise TVError('Not enough space for a usage GIF.')
         if slot in listing and (slot == active or not active):
-            self.show(send, LOOPS['idle'])
-        if slot == self.last_slot:
-            self.last_slot = None
+            self.show(send, LOOPS[pose])
+        if slot == previous:
+            del self.snapshots[pose]
         ensure_image(send, slot, gif, exists=False, report=lambda msg: self.update(progress=msg))
         self.update(free=free_space(send))
         return slot
 
-    def sync(self, pose, limits=None, current=None):
+    def upload_usage(self, send, pose, now):
+        """Bring at most one pose up to date, so an activity change waits for one file only."""
+        for name in (pose, *(p for p in SLOTS if p != pose)):
+            values = NO_USAGE if name == 'offline' else self.target
+            if (values is None or self.snapshots.get(name, (None, None))[1] == values
+                    or now < self.usage_retry.get(name, 0)):
+                continue
+            try:
+                confirm(send)
+                self.snapshots[name] = self.usage_image(send, name, values), values
+                self.usage_retry.pop(name, None)
+                if not self.usage_retry:
+                    self.update(usageError=None)
+            except (TVError, OSError, ValueError, zlib.error) as exc:
+                self.usage_retry[name] = monotonic() + USAGE_INTERVAL
+                self.update(usageError=str(exc) if isinstance(exc, TVError)
+                            else 'Cannot render the usage GIF. Check the bundled scenes.')
+            finally:
+                self.update(progress=None)
+            return
+
+    def sync(self, pose, limits=None):
         """Called by the helper, independent of browser tabs and hook processes."""
-        name = LOOPS[pose]
         with self.lock:
             now = monotonic()
             if not self.info.get('follow') or now < self.retry_at:
                 return
             send = partial(request, self.info['address'])
-            values = usage_gif.readings(limits)
-            dynamic = pose == 'idle' and self.info.get('usage') and values != (None, None)
-            if dynamic:
-                if self.last_slot and same_bucket(self.last_values, values):
-                    name = self.last_slot
-                elif now >= self.next_upload:
-                    self.next_upload = now + 120
-                    try:
-                        confirm(send)
-                        name = self.usage_image(send, values)
-                        self.last_slot, self.last_values = name, values
-                        self.update(usageError=None)
-                    except (TVError, OSError, ValueError, zlib.error) as exc:
-                        self.update(usageError=str(exc) if isinstance(exc, TVError)
-                                    else 'Cannot render the usage GIF. Check the idle scene.')
-                    finally:
-                        self.update(progress=None)
-                    # A new prompt or expiration during an upload takes priority.
-                    if current and current() != (pose, values):
-                        return
-                else:
-                    self.update(usageStatus='Usage update queued. Showing the regular nap.')
-            if name in USAGE_SLOTS:
-                labels = ['—' if n is None else f'{n}%' for n in self.last_values]
-                self.update(usageStatus=f'Last snapshot · 5h {labels[0]} · 7d {labels[1]}')
-            elif not dynamic:
-                waiting = pose == 'idle' and self.info.get('usage')
-                self.update(usageStatus='Waiting for fresh usage.' if waiting else None)
-            if self.info.get('last') == name and not self.info.get('warning'):
-                return
-            try:
-                confirm(send)
-                self.show(send, name)
-            except TVError:
-                self.retry_at = monotonic() + 10
-                self.update(warning='TV unavailable. Retrying in 10 seconds.')
+            usage = self.info.get('usage')
+            readings = usage_gif.readings(limits)
+            if usage and readings != NO_USAGE and now >= self.next_target and not (
+                    self.target and same_bucket(self.target, readings)):
+                self.target = readings
+                self.next_target = now + USAGE_INTERVAL
+
+            # Switch pose first. The plain loop covers a missing or outdated snapshot.
+            wanted = NO_USAGE if pose == 'offline' else readings
+            name, status = LOOPS[pose], None
+            if usage:
+                slot, shown = self.snapshots.get(pose, (None, NO_USAGE))
+                if slot and (pose == 'offline' or wanted != NO_USAGE) and close_enough(shown, wanted):
+                    name = slot
+                    if pose != 'offline':
+                        labels = ['—' if n is None else f'{n}%' for n in shown]
+                        status = f'Last snapshot · 5h {labels[0]} · 7d {labels[1]}'
+                elif pose != 'offline':
+                    status = ('Waiting for fresh usage.' if wanted == NO_USAGE
+                              else 'Usage update queued. Showing the regular animation.')
+            self.update(usageStatus=status)
+            if self.info.get('last') != name or self.info.get('warning'):
+                try:
+                    confirm(send)
+                    self.show(send, name)
+                except TVError:
+                    self.retry_at = monotonic() + 10
+                    self.update(warning='TV unavailable. Retrying in 10 seconds.')
+                    return
+            if usage:
+                self.upload_usage(send, pose, now)

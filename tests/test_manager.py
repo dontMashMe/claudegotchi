@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from desktop.companion import Preview, follow_tv
-from desktop.tv import LOOPS, USAGE_SLOTS, SmallTV
+from desktop.tv import LOOPS, SLOTS, USAGE_SLOTS, SmallTV
 from desktop.usage_gif import identify
 
 ADDRESS = '192.168.10.8'
@@ -54,8 +54,10 @@ class ManagerTests(unittest.TestCase):
             part, = BytesParser(policy=default).parsebytes(
                 f'Content-Type: {content_type}\r\n\r\n'.encode() + body).iter_parts()
             if part.get_filename() in self.files:
-                self.assertIn(part.get_filename(), USAGE_SLOTS)
-                self.assertIsNotNone(identify(self.files[part.get_filename()]))
+                name = part.get_filename()
+                pose = next(p for p, names in SLOTS.items() if name in names)
+                self.assertIsNotNone(identify(self.files[name], pose))
+                self.assertNotEqual(self.settings.get('img'), '/image/' + name)  # Never the playing file
             self.files[part.get_filename()] = part.get_payload(decode=True)
             return 200, b'OK'
         if path.startswith('/image/'):
@@ -137,6 +139,7 @@ class ManagerTests(unittest.TestCase):
         self.assertTrue(self.call('follow')['ready'])
         self.assertEqual(len(self.files), 7)
         self.assertEqual(self.files['purr.gif'], b'original')
+        self.call('usage', False)
         self.call('stop')
         self.call('follow')
         self.assertEqual(self.requests.count('/doUpload?dir=/image/'), 5)
@@ -191,6 +194,7 @@ class ManagerTests(unittest.TestCase):
 
     def test_helper_tracks_activity_without_a_browser(self):
         self.call('connect')
+        self.call('usage', False)
         self.call('follow')
         with TemporaryDirectory() as tmp:
             state = Path(tmp) / 'last-event'
@@ -224,61 +228,99 @@ class ManagerTests(unittest.TestCase):
         del self.files['cgdone.gif']
         self.assertFalse(self.call('refresh')['follow'])
 
-    def test_idle_only_snapshot_rate_limit_rotation_and_reuse(self):
-        self.call('connect')
+    def settle(self, pose, limits, times=8):
+        for _ in range(times):
+            self.tv.sync(pose, limits)
+
+    def test_usage_is_on_by_default_in_every_state(self):
+        self.assertTrue(self.call('connect')['usage'])
         self.call('follow')
         self.requests.clear()
         readings = {'five_hour': {'percent': 37.9}, 'seven_day': {'percent': 64}}
-        self.tv.sync('idle', readings)
-        self.call('usage', True)
+        # The pose changes at once. Each call then uploads one file at most.
         self.tv.sync('working', readings)
-        self.assertNotIn('/doUpload?dir=/image/', self.requests)
-        self.tv.sync('idle', readings)
-        first = self.tv.info['last']
-        self.assertIn(first, USAGE_SLOTS)
-        self.assertEqual(identify(self.files[first]), (37, 64))
-        self.tv.sync('idle', {'five_hour': {'percent': 39}, 'seven_day': {'percent': 64}})
-        self.assertEqual(self.tv.info['last'], first)
-        self.tv.sync('idle', {'five_hour': {'percent': 42}})
-        self.assertEqual(self.tv.info['last'], LOOPS['idle'])
+        self.assertEqual(self.tv.info['last'], LOOPS['working'])
         self.assertEqual(self.requests.count('/doUpload?dir=/image/'), 1)
-        for pct in [42, 51, 42]:
-            self.tv.next_upload = 0
-            self.tv.sync('idle', {'five_hour': {'percent': pct}})
-            self.assertEqual(identify(self.files[self.tv.info['last']]), (pct, None))
-        self.assertEqual(len(self.files), 9)
-        self.assertEqual(self.requests.count('/doUpload?dir=/image/'), 3)
+        self.tv.sync('working', readings)
+        self.assertIn(self.tv.info['last'], SLOTS['working'])
+        self.assertEqual(self.requests.count('/doUpload?dir=/image/'), 2)
+        self.settle('working', readings)
+        self.assertEqual(self.requests.count('/doUpload?dir=/image/'), 5)
+        for pose in LOOPS:
+            self.tv.sync(pose, readings)
+            name = self.tv.info['last']
+            self.assertIn(name, SLOTS[pose])
+            self.assertEqual(identify(self.files[name], pose),
+                             (None, None) if pose == 'offline' else (37, 64))
+        self.assertEqual(self.requests.count('/doUpload?dir=/image/'), 5)
+        self.assertFalse(set(self.call('refresh')['files']) & set(USAGE_SLOTS))
+        self.call('usage', False)
+        self.tv.sync('done', readings)
+        self.assertEqual(self.tv.info['last'], LOOPS['done'])
+
+    def test_usage_updates_are_grouped_rotated_and_reused(self):
+        def limits(percent):
+            return {'five_hour': {'percent': percent}}
+        def uploads():
+            return self.requests.count('/doUpload?dir=/image/')
+        self.call('connect')
+        self.call('follow')
+        self.requests.clear()
+        self.settle('idle', limits(37))
+        first = self.tv.info['last']
+        self.assertEqual(uploads(), 5)
+        self.settle('idle', limits(39))
+        self.assertEqual((self.tv.info['last'], uploads()), (first, 5))
+        # A new 5% step waits for the interval. A small lag stays up, a jump or a drop does not.
+        self.settle('idle', limits(41))
+        self.assertEqual((self.tv.info['last'], uploads()), (first, 5))
+        for percent in (60, 2):
+            self.tv.sync('idle', limits(percent))
+            self.assertEqual(self.tv.info['last'], LOOPS['idle'])
+        for percent, total in [(41, 9), (37, 9), (52, 13)]:
+            self.tv.next_target = 0
+            self.settle('idle', limits(percent))
+            self.assertEqual(identify(self.files[self.tv.info['last']]), (percent, None))
+            self.assertEqual(uploads(), total)
+        self.assertEqual(len(self.files), 2 + 5 + 9)
         self.tv.sync('idle', None)
         self.assertEqual(self.tv.info['last'], LOOPS['idle'])
-        self.tv.sync('offline', readings)
-        self.assertEqual(self.tv.info['last'], LOOPS['offline'])
+        # Reconnecting finds the verified files again.
+        self.call('connect')
+        self.call('follow')
+        self.settle('idle', limits(52))
+        self.assertEqual(uploads(), 13)
+        self.assertEqual(identify(self.files[self.tv.info['last']]), (52, None))
 
     def test_user_files_and_failed_verification_never_selected(self):
         self.call('connect')
-        self.call('usage', True)
         self.call('follow')
         self.requests.clear()
-        self.files.update(dict.fromkeys(USAGE_SLOTS, b'unrelated'))
-        self.tv.sync('idle', {'five_hour': {'percent': 100}})
-        self.assertNotIn('/doUpload?dir=/image/', self.requests)
-        self.assertTrue(self.tv.info['usageError'])
+        self.files.update(dict.fromkeys(SLOTS['idle'], b'unrelated'))
+        self.settle('idle', {'five_hour': {'percent': 100}})
+        # Other poses still update, and the problem stays visible.
+        self.assertEqual(self.requests.count('/doUpload?dir=/image/'), 4)
+        self.assertIn('could not be verified', self.tv.info['usageError'])
         self.assertEqual(self.tv.info['last'], LOOPS['idle'])
-        del self.files[USAGE_SLOTS[0]]
-        self.tv.next_upload = 0
-        self.tv.sync('idle', {'five_hour': {'percent': 100}}, lambda: ('working', (100, None)))
-        self.assertEqual(self.tv.info['last'], LOOPS['idle'])
-        self.assertEqual(self.files[USAGE_SLOTS[1]], b'unrelated')
+        del self.files[SLOTS['idle'][0]]
+        self.tv.usage_retry = {}
+        self.settle('idle', {'five_hour': {'percent': 100}})
+        self.assertEqual(self.tv.info['last'], SLOTS['idle'][0])
+        self.assertIsNone(self.tv.info['usageError'])
+        self.assertEqual(self.files[SLOTS['idle'][1]], b'unrelated')
 
     def test_failed_gif_download_keeps_hooks_working(self):
         self.call('connect')
-        self.call('usage', True)
         self.call('follow')
         def corrupt(host, path, *args):
-            if path.startswith('/image/cguse'):
+            if path.startswith('/image/cgu'):
                 return 200, b''
             return self.device(host, path, *args)
         with patch('desktop.tv.request', corrupt), patch('tools.check_tv.sleep'):
-            self.tv.sync('idle', {'five_hour': {'percent': 0}})
+            self.settle('idle', {'five_hour': {'percent': 0}})
+            attempts = self.requests.count('/doUpload?dir=/image/')
+            self.settle('idle', {'five_hour': {'percent': 0}})
+            self.assertEqual(self.requests.count('/doUpload?dir=/image/'), attempts)
         self.assertIn('Cannot verify', self.tv.info['usageError'])
         self.assertEqual(self.tv.info['last'], LOOPS['idle'])
         self.tv.sync('waiting')

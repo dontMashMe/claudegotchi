@@ -81,7 +81,7 @@ Silence is a heuristic. A long response or idle session can look offline. The ne
 
 1. Settle the character and layout. The renderer draws at 240 × 240 and advances every 125 ms. The pet uses integer coordinates, up to eight frames per pose and a small shared palette. The page doubles each sprite pixel. A firmware port will need to choose a sprite scale and background strategy that fit the actual display and memory budget.
 2. The recipient primarily uses Claude Desktop’s Code tab on macOS. Check whether local hooks are permitted on the work Mac before testing there. On Windows, check permission waits, completion, cancellation and reconnection individually.
-3. Test **Show usage while napping** after a real reply and check that working and waiting still take priority.
+3. Check **Show usage on the TV** on the real device in all five states after a real reply. Note how long the first set of uploads takes.
 4. Compare both reported plan windows with the account usage screen after a real reply. Check reset times and missing windows independently.
 
 ## Firmware shortlist
@@ -120,7 +120,7 @@ If the TV boots straight to the cat and the finder fails, a saved GIF can play o
 
 1. Click **Find my TV** or enter the TV’s current local IP or settings URL and choose **Connect**. Both methods read the model, settings, album and free space. Connecting leaves **Follow Claude** off. The IP lasts for this helper run. Click the IP to open the stock settings. Use **Refresh** after making changes there.
 2. Select **Switch to Photo Album** if offered. Leave automatic theme switching and picture rotation off in the stock controls. Under **Device controls**, use the album menu and **Show** to select an existing GIF or JPEG with a simple filename. The brightness slider sends a change only on **Apply**. The minimum is 11% because [some Ultra versions behave erratically near zero](https://github.com/GeekMagicClock/smalltv-ultra/issues/198).
-3. For plan readings on the TV, check **Show usage while napping**. Click **Follow Claude**. On the first use after connecting, the helper adds missing GIFs (up to 195 KB) and verifies all five against their originals. It leaves existing files alone. If a name conflicts, check that file in the stock Pictures tab.
+3. To keep plan readings off the TV, turn off **Show usage on the TV**. Click **Follow Claude**. On the first use after connecting, the helper adds missing GIFs (up to 195 KB) and verifies all five against their originals. It leaves existing files alone. If a name conflicts, check that file in the stock Pictures tab.
 4. Send a prompt. Watch the cat type, celebrate and fall asleep. Open **Activity details** to inspect the last hook.
 5. To return to the Christmas greeting, click **Stop following**, then open **Device controls**, choose `purr.gif` and click **Show**. Disconnecting or stopping the helper leaves the last loop playing.
 
@@ -138,13 +138,15 @@ Use **Network** on the helper page to change the TV’s Wi-Fi. For first-time se
 
 #### Usage on the physical display
 
-The usage option starts off with each connection. When enabled with automatic following, the helper renders an eight-frame 240 × 240 GIF of the sleeping cat with **5H** and **7D** bars. The figures round down to whole percentages at capture time. The helper takes another snapshot on a change of five-point band, a decrease, or a change in which windows are available. Upload attempts are spaced at least two minutes apart during a helper run. While queued, on failure or with no fresh measurements the regular nap plays. A missing window shows dashes. The browser continues to show the latest measurement.
+**Show usage on the TV** is on after each connection. While following Claude, the TV plays a version of each animation with **5H** and **7D** bars. The Offline version always shows dashes. Figures round down to whole percentages.
 
-The stock TV stores up to two snapshots, `cguse1.gif` and `cguse2.gif`, about 42 KB each. The helper checks the full bytes before reusing or replacing a snapshot and reads back each upload before selecting it. These files can remain visible to anyone with access to the TV’s Pictures page. To clear them, turn off usage, display a regular album file and remove only those two snapshots in Pictures. Stopping the helper or disconnecting does not erase the album or clear the screen.
+The TV plays stored files, so its numbers can trail the browser. The helper prepares a new set on a change of five-point band, a decrease, or a change in which windows are available, at most every two minutes. It switches animation first, then uploads one file at a time, starting with the current activity. An older snapshot stays up while its replacement waits if usage rose by less than ten points. Otherwise the regular animation with the heart plays, as it does with no current reading. A failed upload is retried after two minutes.
+
+The stock TV stores up to nine snapshots of about 44 KB each, or 390 KB together: `cguse`, `cguwk`, `cguwt` and `cgudn` with `1.gif` and `2.gif`, and `cguof1.gif`. The helper checks the full bytes before reusing or replacing a snapshot, never overwrites the one playing, and reads back each upload before selecting it. These files can remain visible to anyone with access to the TV’s Pictures page. To clear them, turn off usage, display a regular album file and remove only those snapshots in Pictures. Stopping the helper or disconnecting does not erase the album or clear the screen.
 
 Device commands use same-origin JSON requests to the loopback helper. The helper accepts private IPv4 addresses, checks the Ultra model and uses fixed stock routes. The TV itself uses local HTTP, so use a trusted network. The helper has no firmware update function.
 
-Developers can regenerate the bundled loops and the compressed idle template with `python3 tools/build_album.py` using Node and ImageMagick 6. The build compares decoded pixels with the source frames. Running the helper only needs Python.
+Developers can regenerate the bundled loops and the compressed scene templates with `python3 tools/build_album.py` using Node and ImageMagick 6. The build compares decoded pixels with the source frames. Running the helper only needs Python.
 
 ### Test a direct GIF upload
 

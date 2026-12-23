@@ -17,15 +17,14 @@ for pose, delay in [('idle', 24), ('working', 13), ('waiting', 18), ('done', 13)
         raise ValueError(f'Pixel mismatch in {pose}')
     (OUT / f'{pose}.gif').write_bytes(gif)
 
-    if pose == 'idle':
-        # The helper only needs the animated scene. It draws its own 64px footer.
-        palette = {}
-        frames = bytearray()
-        for start in range(0, len(decoded), 240*240*3):
-            for i in range(start, start + 240*176*3, 3):
-                rgb = decoded[i:i+3]
-                frames.append(palette.setdefault(rgb, len(palette)))
-        if len(palette) > 56:
-            raise ValueError('Reserve eight palette entries for the usage panel')
-        template = b''.join(palette).ljust(56*3, b'\0') + frames
-        (OUT / 'idle.zlib').write_bytes(zlib.compress(template, 9))
+    # The helper only needs the animated scene. It draws its own 64px usage footer.
+    palette = {}
+    frames = bytearray()
+    for start in range(0, len(decoded), 240*240*3):
+        for i in range(start, start + 240*176*3, 3):
+            rgb = decoded[i:i+3]
+            frames.append(palette.setdefault(rgb, len(palette)))
+    if len(palette) > 56:
+        raise ValueError('Reserve eight palette entries for the usage panel')
+    template = b''.join(palette).ljust(56*3, b'\0') + frames
+    (OUT / f'{pose}.zlib').write_bytes(zlib.compress(template, 9))
