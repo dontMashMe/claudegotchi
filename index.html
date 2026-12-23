@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
-  <title>Claudegotchi · Display preview</title>
+  <title>Claudegotchi</title>
   <link rel="stylesheet" href="preview/style.css">
   <script defer src="preview/pet.js"></script>
   <script defer src="preview/display.js"></script>
@@ -23,10 +23,11 @@
       </svg>
       <h1>Claudegotchi</h1>
     </div>
-    <span class="tag" id="source">Mock data</span>
+    <span class="tag" id="source">Offline demo</span>
   </header>
   <main>
     <section class="stage" aria-label="Device preview">
+      <div class="sparkles" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
       <div class="device" id="device">
         <div class="glass">
           <canvas width="240" height="240" id="screen" role="img" aria-label="Animated companion"></canvas>
@@ -35,6 +36,7 @@
       </div>
       <div class="toolbar">
         <span class="dimensions">240 × 240</span>
+        <span id="connection" role="status">Listening for Claude…</span>
         <div class="scale" role="group" aria-label="Display scale">
           <button data-scale="1" aria-pressed="false">1×</button>
           <button data-scale="2" aria-pressed="true">2×</button>
@@ -44,98 +46,121 @@
         </button>
       </div>
     </section>
-    <section class="controls" aria-label="Simulator controls">
-      <div class="row case-row">
-        <h2 id="caseLabel">Case</h2>
-        <div class="cases" role="group" aria-labelledby="caseLabel">
-          <button data-case="yellow" aria-pressed="true">Yellow</button>
-          <button data-case="ivory" aria-pressed="false">Ivory</button>
-        </div>
-      </div>
+    <section class="controls" aria-label="Companion controls">
       <div class="live-panel">
-        <div class="panel-switch" role="group" aria-label="Companion controls">
-          <button id="activityTab" aria-pressed="true" aria-controls="activityPanel">Activity</button>
-          <button id="tvTab" aria-pressed="false" aria-controls="tvPanel">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="14" rx="3"/><path d="M8 21h8M12 18v3"/></svg>
-            SmallTV
-          </button>
-        </div>
-        <div id="activityPanel">
-          <h2>Claude Code</h2>
-          <p id="connection" role="status">Connecting to helper…</p>
-          <div class="signal">
-            Latest event
-            <strong id="event">None yet</strong>
-          </div>
-          <div class="integration">
-            <button type="button" id="integrationButton" disabled>Checking integration…</button>
-            <div id="integrationNote" role="status">Checking the user plugin…</div>
-          </div>
+        <section class="block activity" aria-labelledby="claudeTitle">
           <div class="row">
-            <h2>Plan usage</h2>
+            <h2 id="claudeTitle"><svg class="icon burst" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M2 12h20M7 3.34l10 17.32M3.34 7l17.32 10M17 3.34 7 20.66M20.66 7 3.34 17"/></svg>Claude Code</h2>
+            <button type="button" class="link" id="integrationButton" disabled>Checking…</button>
+          </div>
+          <div id="integrationNote" class="hint" role="status"></div>
+          <div class="meters">
+            <div class="plan-window">
+              <div class="row">5-hour usage <strong id="five_hour">—</strong></div>
+              <div class="track"><progress id="five_hourBar" max="100" aria-label="5-hour usage" hidden></progress></div>
+              <span id="five_hourReset"></span>
+            </div>
+            <div class="plan-window">
+              <div class="row">Weekly usage <strong id="seven_day">—</strong></div>
+              <div class="track"><progress id="seven_dayBar" max="100" aria-label="Weekly usage" hidden></progress></div>
+              <span id="seven_dayReset"></span>
+            </div>
+          </div>
+          <div class="row footnote">
+            <span id="usageNote"></span>
             <a id="usagePreview" href="/sample.gif" target="_blank" rel="noopener">Sample GIF ↗</a>
           </div>
-          <div class="plan-window">
-            <div class="row">5-hour window <strong id="five_hour">—</strong></div>
-            <progress id="five_hourBar" max="100" aria-label="5-hour usage" hidden></progress>
-            <span id="five_hourReset"></span>
-          </div>
-          <div class="plan-window">
-            <div class="row">Weekly <strong id="seven_day">—</strong></div>
-            <progress id="seven_dayBar" max="100" aria-label="Weekly usage" hidden></progress>
-            <span id="seven_dayReset"></span>
-          </div>
-          <small id="usageNote">Open a new local Code session in Playground and send a prompt.</small>
-        </div>
-        <div id="tvPanel" hidden>
-          <form id="tvConnect">
-            <h2>Connect your SmallTV</h2>
-            <p>Use the address shown on your Ultra at startup. Your computer needs to be on the same network.</p>
-            <label for="tvAddress">TV IP or settings URL</label>
-            <input id="tvAddress" placeholder="192.168.x.x" required maxlength="200" autocomplete="off" spellcheck="false">
-            <button class="primary">Connect</button>
-          </form>
-          <fieldset id="tvControls" hidden>
+        </section>
+
+        <section id="tvPanel" aria-label="SmallTV">
+          <div class="block">
             <div class="row">
-              <h2>SmallTV Ultra</h2>
-              <button id="tvRefresh">Refresh</button>
+              <h2><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="15" rx="4"/><path d="M8 22h8M8 10v2m8-2v2m-6 2q2 2 4 0"/></svg>SmallTV Ultra</h2>
+              <button id="tvDisconnect" class="link" hidden>Disconnect</button>
             </div>
-            <div class="row">
-              <a id="tvSettings" target="_blank" rel="noopener noreferrer"></a>
-              <button id="tvDisconnect">Disconnect</button>
-            </div>
-            <div id="tvDetails"></div>
-            <div class="tv-section">
-              <label class="row" for="tvBrightness">Brightness <output id="tvLevel" for="tvBrightness"></output></label>
-              <div class="row">
+            <form id="tvConnect">
+              <button type="button" class="primary wide" id="tvFind">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></svg>
+                Find my TV
+              </button>
+              <div id="tvSearching" class="row" hidden>
+                <span id="searchProgress" role="status">Looking for your TV…</span>
+                <button type="button" class="link" id="cancelFind">Cancel</button>
+              </div>
+              <label for="tvAddress">Or enter the TV address</label>
+              <div class="inline">
+                <input id="tvAddress" placeholder="IP address or settings URL" required maxlength="200" autocomplete="off" spellcheck="false">
+                <button id="connectButton" class="secondary">Connect</button>
+              </div>
+              <p class="hint">Use the same Wi-Fi as your TV. For first-time setup, open Network below.</p>
+            </form>
+            <fieldset id="tvControls" hidden>
+              <div class="row footnote">
+                <a id="tvSettings" target="_blank" rel="noopener noreferrer"></a>
+                <button id="tvRefresh" class="link">Refresh</button>
+              </div>
+              <div class="inline brightness">
+                <label for="tvBrightness">Brightness</label>
                 <input type="range" id="tvBrightness" min="11" max="100">
-                <button id="tvApply">Apply</button>
+                <output id="tvLevel" for="tvBrightness"></output>
+                <button id="tvApply" class="secondary">Apply</button>
               </div>
               <div class="row">
-                <label for="tvFiles">Photo Album</label>
-                <button id="tvAlbum">Use album</button>
+                <label for="tvUsage">Show usage while napping</label>
+                <input type="checkbox" role="switch" id="tvUsage" aria-describedby="usageHint">
               </div>
-              <div class="row">
-                <select id="tvFiles"></select>
-                <button id="tvShow">Show</button>
+              <div id="usageHint" class="hint" hidden>Stores up to two snapshots on the TV. Updates at most every two minutes.</div>
+              <button id="tvAlbum" class="secondary wide" hidden>Switch to Photo Album</button>
+              <div id="tvRotation" class="hint" hidden>Turn off automatic rotation in Pictures, then refresh.</div>
+              <button id="tvFollow" class="primary wide">Follow Claude</button>
+              <div id="tvHint" class="hint"></div>
+            </fieldset>
+            <div id="tvMessage" role="status"></div>
+          </div>
+          <details id="networkPanel">
+            <summary><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 8q10-8 20 0M5 12q7-6 14 0M8.5 16q3.5-3 7 0"/><circle cx="12" cy="19" r="1"/></svg>Network</summary>
+            <div class="drawer" id="setupWifi">
+              <p>Join <strong>GIFTV</strong> in your computer’s Wi-Fi settings. If the cat is already playing, unplug and reconnect the TV, then look for GIFTV during the first minute.</p>
+              <button class="secondary" id="tvHotspot">Connect to GIFTV at 192.168.4.1</button>
+            </div>
+            <fieldset class="drawer" id="wifiControls" hidden>
+              <div class="row"><label for="networks">Nearby Wi-Fi · 2.4 GHz</label><button class="secondary" id="wifiScan">Scan Wi-Fi</button></div>
+              <select id="networks" disabled><option>Scan to find nearby networks</option></select>
+              <form id="joinForm" autocomplete="off">
+                <label for="ssid">Network name</label>
+                <input id="ssid" required maxlength="32" autocomplete="off" spellcheck="false" placeholder="Select above or enter manually">
+                <label for="wifiPassword">Password</label>
+                <input id="wifiPassword" type="password" maxlength="64" required autocomplete="new-password">
+                <label class="inline open-network"><input id="wifiOpen" type="checkbox">Open network without a password</label>
+                <p class="hint">The TV uses unencrypted HTTP. Use a trusted network. Claudegotchi doesn’t save the password.</p>
+                <button class="primary wide">Connect to Wi-Fi</button>
+              </form>
+              <div id="wifiMessage" role="status"></div>
+              <div class="inline delay">
+                <label for="wifiDelay">Startup delay (sec)</label>
+                <input id="wifiDelay" type="number" min="0" max="999" step="1" placeholder="—">
+                <button id="delayApply" class="secondary">Apply</button>
               </div>
-              <div id="tvRotation" hidden>Turn off automatic picture rotation in the TV’s Pictures tab.</div>
-            </div>
-            <div class="tv-section">
-              <h2>Cat animations</h2>
-              <div id="tvPoses" role="group" aria-label="Show a pose on the TV"></div>
-              <button id="tvPrepare" class="primary">Prepare 5 animations</button>
-              <label id="usageOption" hidden>
-                <input type="checkbox" id="tvUsage" aria-describedby="usageHint">
-                Show usage while napping
-              </label>
-              <div id="usageHint" hidden>While following, two GIFs on the TV store recent plan readings. Updates are at least 2 minutes apart.</div>
-              <button id="tvFollow" class="primary" hidden>Follow Claude</button>
-              <div id="tvHint"></div>
-            </div>
-          </fieldset>
-          <div id="tvMessage" role="status"></div>
-        </div>
+              <a id="stockNetwork" target="_blank" rel="noopener noreferrer">Open TV network settings ↗</a>
+            </fieldset>
+          </details>
+          <details id="devicePanel" hidden>
+            <summary><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h3m6 0h9M3 17h9m6 0h3"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></svg>Device controls</summary>
+            <fieldset class="drawer" id="deviceControls">
+              <div id="tvDetails"></div>
+              <label for="tvFiles">Photo album</label>
+              <div class="inline"><select id="tvFiles"></select><button id="tvShow" class="secondary">Show</button></div>
+              <div class="inline maintenance">
+                <button class="secondary" id="tvReboot">Reboot TV</button>
+                <button class="secondary danger" id="tvReset">Factory reset</button>
+              </div>
+            </fieldset>
+          </details>
+        </section>
+        <details class="diagnostics">
+          <summary><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h5l3-8 4 16 3-8h5"/></svg>Activity details</summary>
+          <div class="drawer row">Latest event <strong id="event">None yet</strong></div>
+        </details>
       </div>
       <div class="mock-panel">
         <h2 id="activity">Activity</h2>
@@ -174,6 +199,19 @@
       <span class="sr" id="status" role="status"></span>
     </section>
   </main>
+  <dialog id="actionDialog" aria-labelledby="actionTitle" aria-describedby="actionText">
+    <form id="confirmForm">
+      <h2 id="actionTitle"></h2>
+      <p id="actionText"></p>
+      <label id="resetLabel" hidden>Type RESET to confirm
+        <input id="resetWord" autocomplete="off" spellcheck="false" pattern="RESET">
+      </label>
+      <div class="inline">
+        <button type="button" id="cancelAction" class="secondary" autofocus>Cancel</button>
+        <button class="primary" id="confirmAction">Confirm</button>
+      </div>
+    </form>
+  </dialog>
   <noscript>Enable JavaScript to run the preview.</noscript>
 </body>
 </html>

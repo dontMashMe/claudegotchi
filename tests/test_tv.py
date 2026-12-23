@@ -6,7 +6,7 @@ from io import BytesIO, StringIO
 from unittest.mock import Mock, patch
 import unittest
 
-from tools.check_tv import PREVIEW, check, find_tv, local_address, request, upload_gif
+from tools.check_tv import PREVIEW, TVError, check, find_tv, local_address, request, upload_gif
 
 
 class AlbumTests(unittest.TestCase):
@@ -132,6 +132,35 @@ class DiscoveryTests(unittest.TestCase):
         route = patch('tools.check_tv.route_address', return_value=None)
         self.route = route.start()
         self.addCleanup(route.stop)
+
+    @patch('tools.check_tv.request')
+    def test_dashboard_search_stays_local_and_skips_pc(self, send):
+        self.route.return_value = '192.168.10.2'
+        def answer(host, path, *, timeout):
+            self.assertEqual(path, '/v.json')
+            return 200, b'{"m":"SmallTV-Ultra"}' if host == '192.168.10.8' else b'{"m":"SmallTV-Pro"}'
+        send.side_effect = answer
+        progress = []
+        self.assertEqual(find_tv(current_network=True, report=progress.append), '192.168.10.8')
+        self.assertIn('192.168.10.x', progress[0])
+        hosts = [call.args[0] for call in send.call_args_list]
+        self.assertNotIn(self.route.return_value, hosts)
+        self.assertTrue(all(host.startswith('192.168.10.') for host in hosts))
+
+    @patch('tools.check_tv.request')
+    def test_dashboard_checks_hotspot_first(self, send):
+        self.route.return_value = '192.168.4.2'
+        send.return_value = (200, b'{"m":"SmallTV-Ultra"}')
+        self.assertEqual(find_tv(current_network=True, report=Mock()), '192.168.4.1')
+        send.assert_called_once_with('192.168.4.1', '/v.json', timeout=5)
+
+    @patch('tools.check_tv.request')
+    def test_dashboard_needs_a_private_route(self, send):
+        for local in (None, '127.0.0.1', '203.0.113.1'):
+            self.route.return_value = local
+            with self.assertRaises(TVError):
+                find_tv(current_network=True)
+        send.assert_not_called()
 
     @patch('tools.check_tv.request')
     def test_last_known_address_first(self, send):

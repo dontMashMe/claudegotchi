@@ -10,10 +10,10 @@ The time in the interactive preview is your PC's local time. Everything else is 
 
 Use **[Start-Windows.cmd](Start-Windows.cmd)** for the local helper. It needs native Windows Python 3.10+ and a recent Claude Desktop with access to the [Code tab](https://code.claude.com/docs/en/desktop). The helper uses only the Python standard library. It does not sign in to Claude or use a separate API key. Real prompts use your normal Claude account.
 
-1. Double-click `Start-Windows.cmd` from File Explorer. Run it on Windows itself for a native Windows Code session. Keep its console open. If the browser does not open, use the local URL printed there. Look for **Local hooks** in the header.
-2. For all local projects, click **Activity → Enable Claude integration** once. For a project-only trial, skip the button and use the Playground folder printed by the helper, normally `%USERPROFILE%\Claudegotchi-Test\Playground`.
+1. Double-click `Start-Windows.cmd` from File Explorer. Run it on Windows itself for a native Windows Code session. Keep its console open. If the browser does not open, use the local URL printed there. The page shows Claude Code and SmallTV together.
+2. For all local projects, click **Enable Claude integration** once. For a project-only trial, skip the button and use the Playground folder printed by the helper, normally `%USERPROFILE%\Claudegotchi-Test\Playground`.
 3. Start a **new local** Code session in Claude Desktop. With integration enabled you can use any trusted project. Try “Write a 200-word story about a cat learning to code. Don't use tools.” Watch for **Working**, then **All done!** for three seconds, then **Napping**. A permission prompt can trigger **Needs input**. The helper never answers it.
-4. Check **Plan usage** after Claude replies. **Sample GIF** previews a simulated 37% and 64% in the browser only. With real readings, the link becomes **Usage GIF**. See [TV setup](#control-the-tv-from-claudegotchi) to send usage to a SmallTV.
+4. Check the usage bars under **Claude Code** after Claude replies. **Sample GIF** previews a simulated 37% and 64% in the browser only. With real readings, the link becomes **Usage GIF**. See [TV setup](#control-the-tv-from-claudegotchi) to send usage to a SmallTV.
 5. Stop the helper with Ctrl+C. The installed hooks continue recording events and usage locally until removed. Use **Disable Claude integration** before removing the helper to turn off user-wide collection.
 
 On an authorized **Mac**, run `python3 -I desktop/companion.py` from the repository. The optional test folder is `~/Claudegotchi-Test/Playground`. Follow workplace policy before enabling plugins. Local Code sessions in Desktop and the CLI are supported. Chat, Cowork, WSL, cloud and SSH sessions are outside this setup.
@@ -57,13 +57,13 @@ Silence is a heuristic. A long response or idle session can look offline. The ne
 ### Troubleshooting
 
 - If the launcher closes, check `python --version` in Windows PowerShell. Run `python -I desktop/companion.py --check` from this repository to run all nine commands with synthetic input in a temporary directory. This does not open a port, contact Claude or require a subscription. If you have the Python launcher, `py -3` also works.
-- No activity? Confirm the folder, the **Local hooks** badge and the local Code environment. Start a new session. Check the [Code tab version](https://code.claude.com/docs/en/desktop#claude-code-version-in-the-code-tab) with `/status`. Use a current client supporting command-hook `args` and `onFailure`. Organization policy can disable hooks.
+- No activity? Confirm the folder, the latest event under **Activity details** and the local Code environment. Start a new session. Check the [Code tab version](https://code.claude.com/docs/en/desktop#claude-code-version-in-the-code-tab) with `/status`. Use a current client supporting command-hook `args` and `onFailure`. Organization policy can disable hooks.
 - [Interrupt](https://code.claude.com/docs/en/hooks#interrupt) requires Claude Code 2.1.335+. It is off by default. To test it on a supported build, run `python -I desktop/companion.py --interrupt --home ~/Claudegotchi-Interrupt` and use the new folder shown. Without that hook, a cancelled turn may still show Working until another event or the stale timeout.
 - If Python or the repo moved, choose a fresh folder with `--home ~/Claudegotchi-New`. The helper refuses to replace conflicting settings. Use `--no-browser` to print the URL without opening it.
 
 ## Offline controls
 
-- **Case** defaults to a warm yellow estimate of the ordered shell. Pause the animation and switch between Yellow and Ivory to compare the same frame, or see the [side-by-side mockup](preview/cases.png). The actual plastic and panel colours still need checking in person.
+- The preview uses the white case. Pause freezes the animation and clock for inspection.
 - **Play demo** loops through boot, sleep, work, waiting for input, completion, and connection loss. Select any activity to take over. Boot and Done return to Idle after 2.5 and 3 seconds.
 - **Usage** turns both mock readings on or off. Offline hides them even when the sliders hold values. Move either slider to 80% to see a sweat drop. Try 100% in Idle, then select Waiting to see how an input request takes priority.
 - **1×** targets 240 CSS pixels at 100% browser zoom. **2×** enlarges the same pixels and fits smaller windows. Neither simulates physical panel size or colour. Pause freezes the clock and animation for inspection. Reduced-motion mode starts paused.
@@ -102,19 +102,31 @@ These steps follow the [GeekMagic Ultra V9.0.30 manual](https://ae01.alicdn.com/
 
 ### Control the TV from Claudegotchi
 
-Restart the helper with [Start-Windows.cmd](Start-Windows.cmd) or `python3 -I desktop/companion.py` on Mac. Open **SmallTV** in the helper page. Opening `index.html` directly runs the simulator only.
+Restart the helper with [Start-Windows.cmd](Start-Windows.cmd) or `python3 -I desktop/companion.py` on Mac. Use **SmallTV Ultra** below the Claude usage bars. Opening `index.html` directly runs the simulator only.
 
-Forgot the address on the guest Wi-Fi? Double-click [Find-TV.cmd](Find-TV.cmd) or run `python3 -I tools/check_tv.py --find`. It checks the last known address first, then looks for a SmallTV-Ultra on `192.168.20.x` and prints its settings URL. It only reads `/v.json`.
+On a trusted network, click **Find my TV**. The helper looks for an Ultra on the computer’s current private IPv4 range (the same first three numbers, or `/24`). It checks the last known address first if it’s in range, skips this computer and connects to the first device that reports `SmallTV-Ultra` at `/v.json`. You can cancel during the search. If a VPN selects a different network or you have several TVs, enter the address manually. Guest Wi-Fi isolation can prevent either method from working.
+
+For a standalone check on the original guest Wi-Fi, double-click [Find-TV.cmd](Find-TV.cmd) or run `python3 -I tools/check_tv.py --find`. It checks the last known address first, then looks for a SmallTV-Ultra on `192.168.20.x` and prints its settings URL. It only reads `/v.json`.
 
 If the TV boots straight to the cat and the finder fails, a saved GIF can play offline. [GeekMagic’s Ultra firmware notes](https://github.com/GeekMagicClock/smalltv-ultra/blob/main/Ultra-V9.0.50/update_history.txt) describe a one-minute hotspot window for Photo Album. With your phone’s Wi-Fi list open, power-cycle the TV and watch for **GIFTV**. If it appears, join it promptly, stay connected without internet and open [Network](http://192.168.4.1/network.html). Check the saved Wi-Fi and reconnect if needed. If the hotspot never appears, check the router’s guest client list for an active TV lease. Avoid a factory reset.
 
-1. Enter the TV’s current local IP or settings URL and choose **Connect**. This reads the model, settings, album and free space. The IP lasts for this helper run. Click the IP to open the stock settings. Use **Refresh** after making changes there.
-2. Select **Use album** if offered. Leave automatic theme switching and picture rotation off in the stock controls. Use the album menu and **Show** to select an existing GIF or JPEG with a simple filename. The brightness slider sends a change only on **Apply**. The minimum is 11% because [some Ultra versions behave erratically near zero](https://github.com/GeekMagicClock/smalltv-ultra/issues/198).
-3. Click **Prepare 5 animations**. The helper adds only missing loops (about 195 KB combined), then compares each download with its original. It leaves existing files alone. On a new helper run, repeat this step to verify the existing copies. If a name conflicts, check that file in the stock Pictures tab.
-4. Choose **Nap**, **Work**, **Wait**, **Done** or **Offline** to test a loop on the TV. The large browser preview still follows Claude. For plan readings on the TV, check **Show usage while napping**. Select **Follow Claude** for automatic switching. Send a prompt and watch the cat type, celebrate and fall asleep.
-5. To return to the Christmas greeting, click **Stop following**, choose `purr.gif` and click **Show**. Disconnecting or stopping the helper leaves the last loop playing.
+1. Click **Find my TV** or enter the TV’s current local IP or settings URL and choose **Connect**. Both methods read the model, settings, album and free space. Connecting leaves **Follow Claude** off. The IP lasts for this helper run. Click the IP to open the stock settings. Use **Refresh** after making changes there.
+2. Select **Switch to Photo Album** if offered. Leave automatic theme switching and picture rotation off in the stock controls. Under **Device controls**, use the album menu and **Show** to select an existing GIF or JPEG with a simple filename. The brightness slider sends a change only on **Apply**. The minimum is 11% because [some Ultra versions behave erratically near zero](https://github.com/GeekMagicClock/smalltv-ultra/issues/198).
+3. For plan readings on the TV, check **Show usage while napping**. Click **Follow Claude**. On the first use after connecting, the helper adds missing GIFs (up to 195 KB) and verifies all five against their originals. It leaves existing files alone. If a name conflicts, check that file in the stock Pictures tab.
+4. Send a prompt. Watch the cat type, celebrate and fall asleep. Open **Activity details** to inspect the last hook.
+5. To return to the Christmas greeting, click **Stop following**, then open **Device controls**, choose `purr.gif` and click **Show**. Disconnecting or stopping the helper leaves the last loop playing.
 
 The Python helper follows the latest activity even if you close the browser. It sends a filename when the pose changes, retries a failed switch after ten seconds, and never uploads during a hook. Working, waiting, done and offline use the preloaded loops. The live clock and usage-based expressions stay in the browser. The helper cannot detect a reboot while a pose stays unchanged. Stop and restart following to resend it.
+
+#### Network and device controls
+
+Use **Network** on the helper page to change the TV’s Wi-Fi. For first-time setup, join the TV’s **GIFTV** hotspot in your computer’s Wi-Fi settings first, then choose **Connect to GIFTV at 192.168.4.1**. The helper connects to the TV at that address. It cannot change your computer’s Wi-Fi.
+
+1. Click **Scan Wi-Fi**. The TV reports nearby networks, strongest first. Select a 2.4 GHz network or type its name.
+2. Enter its password or explicitly choose an open network. Click **Connect to Wi-Fi** and confirm **Save and restart**. The TV receives the password over unencrypted local HTTP as required by its stock firmware. Use a trusted network. Claudegotchi never retrieves the saved password, stores it or logs the request URL.
+3. Join the new network on the computer, then click **Find my TV** again. If your router starts slowly, **Startup delay** sets how long the TV waits before connecting after power-on.
+
+**Device controls** includes **Reboot TV** and **Factory reset**. Check the address in the confirmation dialog. Reset requires typing `RESET` and may erase Wi-Fi, settings and pictures. If the TV goes offline before acknowledging a command, check its screen and network before trying again. The helper stops following on a restart request and never retries it automatically.
 
 #### Usage on the physical display
 
@@ -122,7 +134,7 @@ The usage option starts off with each connection. When enabled with automatic fo
 
 The stock TV stores up to two snapshots, `cguse1.gif` and `cguse2.gif`, about 42 KB each. The helper checks the full bytes before reusing or replacing a snapshot and reads back each upload before selecting it. These files can remain visible to anyone with access to the TV’s Pictures page. To clear them, turn off usage, display a regular album file and remove only those two snapshots in Pictures. Stopping the helper or disconnecting does not erase the album or clear the screen.
 
-Device commands use same-origin JSON requests to the loopback helper. The helper accepts private IPv4 addresses, checks the Ultra model and uses fixed stock routes. The TV itself uses local HTTP, so use a trusted network. No network configuration, deletion or firmware updates are exposed in this panel.
+Device commands use same-origin JSON requests to the loopback helper. The helper accepts private IPv4 addresses, checks the Ultra model and uses fixed stock routes. The TV itself uses local HTTP, so use a trusted network. The helper has no firmware update function.
 
 Developers can regenerate the bundled loops and the compressed idle template with `python3 tools/build_album.py` using Node and ImageMagick 6. The build compares decoded pixels with the source frames. Running the helper only needs Python.
 
@@ -152,4 +164,5 @@ Run `node tests/preview.test.js`, `node tests/usage.test.mjs`, `python3 -B -m un
 - **Windows, 15 December 2026.** The project owner confirmed that a live Claude Desktop Code event appeared under **Latest event** and the cat changed animation. Individual event types were not recorded.
 - **Automated checks under WSL.** Node 24.13.0 and Python 3.12.3 tests exercised the generated hook commands with synthetic input, a simulated HTTP request stream and a minimal DOM with mock fetch responses. Frames were inspected at 240 × 240 and enlarged. The WSL CLI reported 2.1.333. The Code tab has its own version.
 - **Usage checks.** Claude Code 2.1.333 listed the integration as loaded at user scope in a temporary home. Its separate validator could not start a check in this environment. A synthetic measurement passed through the installed module to the GIF renderer. The optional Netpbm test decodes every frame and compares every pixel.
-- **Still unverified.** Real subscription readings in Desktop, native macOS operation, firmware builds, brightness changes and dynamic usage playback on physical hardware. Tests use a simulated TV for the SmallTV panel.
+- **Windows, 23 December 2026.** The owner confirmed global hooks and a 1% usage reading outside Playground.
+- **Still unverified.** Native macOS operation, firmware builds, dynamic usage playback and the new network and restart controls on physical hardware. Tests use a simulated TV.

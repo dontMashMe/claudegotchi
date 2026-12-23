@@ -2,13 +2,13 @@
 from functools import partial
 import re
 import zlib
-from threading import Lock
+from threading import Event, Lock
 from time import monotonic
-from urllib.parse import unquote
+from urllib.parse import quote, unquote, urlencode
 
 from desktop import usage_gif
 from tools.check_tv import (PREVIEW, TVError, album, confirm, ensure_image, ensure_images,
-                            fields, free_space, local_address, request)
+                            fields, find_tv, free_space, local_address, request)
 
 LOOPS = {'idle': 'cgnap.gif', 'working': 'cgwork.gif', 'waiting': 'cgwave.gif',
          'done': 'cgdone.gif', 'offline': 'cgoff.gif'}
@@ -37,10 +37,49 @@ def read_brightness(send, settings):
     return level if level is not None and 0 <= level <= 100 else None
 
 
+def scan_wifi(send):
+    status, data = send('/wifi.json?q=1', timeout=12)
+    rows = fields(data).get('aps')
+    if status != 200 or not isinstance(rows, list):
+        raise TVError('The TV could not scan for Wi-Fi. Try again or enter the network name.')
+    strongest = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        name, strength = row.get('ss'), number(row.get('r'))
+        if not valid_name(name):
+            continue
+        signal = strength if strength is not None and strength <= 100 else -1
+        strongest[name] = max(signal, strongest.get(name, -1))
+    return [{'ssid': name, 'signal': signal if signal >= 0 else None}
+            for name, signal in sorted(strongest.items(), key=lambda item: -item[1])]
+
+
+def valid_name(name):
+    return (isinstance(name, str) and bool(name.strip()) and name.isprintable()
+            and len(name.encode('utf-8')) <= 32)
+
+
+def wifi_save_path(value):
+    if not isinstance(value, dict) or value.get('confirm') != 'JOIN':
+        raise TVError('Confirm the network change first.')
+    ssid, password = value.get('ssid'), value.get('password')
+    if not valid_name(ssid):
+        raise TVError('Enter a Wi-Fi name of up to 32 bytes.')
+    if (not isinstance(password, str) or not password.isprintable()
+            or len(password.encode('utf-8')) > 64
+            or (not password and value.get('open') is not True)):
+        raise TVError('Enter the Wi-Fi password or select an open network.')
+    # The stock TV requires a GET. Keep this URL out of the browser and logs.
+    return '/wifisave?' + urlencode({'s': ssid, 'p': password}, quote_via=quote)
+
+
 class SmallTV:
     def __init__(self):
         self.lock = Lock()
         self.info = {}
+        self.cancel_search = Event()
+        self.previous = None
         self.retry_at = 0
         self.last_slot = None
         self.last_values = (None, None)
@@ -50,21 +89,35 @@ class SmallTV:
         # HTTP readers can take a snapshot even during a slow upload.
         self.info = {**self.info, **changes}
 
-    def refresh(self, send):
+    def read_settings(self, send, *, connecting=False):
         settings = fields(send('/app.json')[1])
-        files = sorted(set(IMAGE.findall(album(send))), key=str.lower)
+        problem = None
+        try:
+            files = sorted(set(IMAGE.findall(album(send))), key=str.lower)
+        except TVError:
+            if not connecting:
+                raise
+            # Keep Wi-Fi and brightness available during first-time setup.
+            files = []
+            problem = 'Album unavailable. Check the TV network or refresh.'
+
         selected = unquote(str(settings.get('img', ''))).split('/')[-1]
         if self.last_slot not in files:
             self.last_slot = None
-        self.update(files=[name for name in files if name.lower() not in USAGE_SLOTS],
+        data = dict(albumError=problem, files=[name for name in files if name.lower() not in USAGE_SLOTS],
                     selected=selected if selected in files else None,
                     brightness=read_brightness(send, settings), free=free_space(send),
+                    delay=number(fields(send('/delay.json')[1]).get('delay')),
                     theme=number(settings.get('theme')),
                     autoplay=str(settings.get('autoplay')).lower() in ('true', '1'))
         if not set(LOOPS.values()).issubset(files):
-            self.update(ready=False, follow=False, warning=None)
-        if self.info['theme'] != 3 or self.info['autoplay']:
-            self.update(follow=False, warning=None)
+            data.update(ready=False, follow=False, warning=None)
+        if data['theme'] != 3 or data['autoplay']:
+            data.update(follow=False, warning=None)
+        return data
+
+    def refresh(self, send):
+        self.update(**self.read_settings(send))
 
     def set_value(self, send, setting):
         status, _ = send('/set?' + setting)
@@ -75,20 +128,89 @@ class SmallTV:
         self.set_value(send, 'img=/image/' + filename)
         self.update(last=filename, selected=None, warning=None)
 
+    def prepare(self, send):
+        images = {name: (PREVIEW / 'album' / f'{pose}.gif').read_bytes()
+                  for pose, name in LOOPS.items()}
+        self.update(ready=False, warning=None)
+        try:
+            ensure_images(send, images, lambda message: self.update(progress=message))
+            self.refresh(send)
+            if not set(LOOPS.values()).issubset(self.info['files']):
+                raise TVError('The album list is incomplete. Try Follow Claude again.')
+            if self.info['theme'] != 3 or self.info['autoplay']:
+                raise TVError('The album settings changed. Refresh and check Photo Album.')
+            self.update(ready=True)
+        finally:
+            self.update(progress=None)
+
+    def restart(self, send, action, value):
+        if action == 'join':
+            path = wifi_save_path(value)
+        elif action == 'reboot' and value == 'REBOOT':
+            path = '/set?reboot=1'
+        elif action == 'reset' and value == 'RESET':
+            path = '/set?reset=1'
+        else:
+            raise TVError('Confirm the device action first.')
+        # A reboot may close the socket before a reply. Never resend automatically.
+        self.update(follow=False, warning=None, usageStatus=None)
+        status, body = send(path, timeout=10)
+        if isinstance(status, int) and not 200 <= status < 300:
+            raise TVError('Request unconfirmed. Check the TV before trying again.')
+        self.info = {}
+        self.last_slot = None
+        return {'acknowledged': status == 200 and body.strip().lower() not in (b'fail', b'failed', b'error')}
+
+    def connect(self, host):
+        send = partial(request, host)
+        version = str(confirm(send).get('v', ''))
+        # Publish the connection only when settings are ready, so a search
+        # can still be cancelled while the TV responds.
+        settings = self.read_settings(send, connecting=True)
+        if self.info.get('searching') and self.cancel_search.is_set():
+            return {'cancelled': True}
+        self.previous = host
+        self.last_slot = None
+        self.info = dict(address=host, usage=False, ready=False, follow=False,
+                         version=version if re.fullmatch(r'[\w.-]{1,32}', version) else '') | settings
+        return self.info
+
+    def discover(self):
+        if not self.lock.acquire(blocking=False):
+            raise TVError('The TV helper is busy. Please wait.')
+        try:
+            if self.info.get('address'):
+                raise TVError('Disconnect the current TV before searching.')
+            self.cancel_search.clear()
+            self.info = {'searching': True}
+            found = find_tv(current_network=True, previous=self.previous,
+                            report=lambda text: self.update(progress=text), cancelled=self.cancel_search)
+            if self.cancel_search.is_set():
+                return {'cancelled': True}
+            if not found:
+                raise TVError('No SmallTV Ultra found. Check that both devices share Wi-Fi, '
+                              'enter the IP manually or open Network for GIFTV setup.')
+            self.update(progress=f'Found {found}. Reading TV settings…')
+            return self.connect(local_address(found))
+        finally:
+            if self.info.get('searching'):
+                self.info = {}
+            self.lock.release()
+
     def command(self, action, address, value):
+        if action == 'find':
+            return self.discover()
+        if action == 'cancelFind':
+            if self.info.get('searching'):
+                self.cancel_search.set()
+            return {}
         try:
             host = local_address(address)
         except ValueError:
             raise TVError('Enter the private IPv4 address shown on your TV.') from None
         with self.lock:
             if action == 'connect':
-                send = partial(request, host)
-                version = str(confirm(send).get('v', ''))
-                self.last_slot = None
-                self.info = dict(address=host, usage=False, ready=False, follow=False, loops=LOOPS,
-                                 version=version if re.fullmatch(r'[\w.-]{1,32}', version) else '')
-                self.refresh(send)
-                return self.info
+                return self.connect(host)
             if host != self.info.get('address'):
                 raise TVError('Connect to this TV first.')
             if action == 'disconnect':
@@ -103,7 +225,14 @@ class SmallTV:
 
             send = partial(request, host)
             confirm(send)
-            if action == 'refresh':
+            if action == 'scan':
+                return {'networks': scan_wifi(send)}
+            if action in ('join', 'reboot', 'reset'):
+                return self.restart(send, action, value)
+            if action == 'delay' and type(value) is int and 0 <= value <= 999:
+                self.set_value(send, f'delay={value}')
+                self.update(delay=number(fields(send('/delay.json')[1]).get('delay')))
+            elif action == 'refresh':
                 self.refresh(send)
             elif action == 'brightness' and type(value) is int and 11 <= value <= 100:
                 self.set_value(send, f'brt={value}')
@@ -111,26 +240,14 @@ class SmallTV:
             elif action == 'album':
                 self.set_value(send, 'theme=3')
                 self.refresh(send)
-            elif action == 'prepare':
-                images = {name: (PREVIEW / 'album' / f'{pose}.gif').read_bytes()
-                          for pose, name in LOOPS.items()}
-                self.update(follow=False, ready=False, warning=None)
-                try:
-                    ensure_images(send, images, lambda message: self.update(progress=message))
-                finally:
-                    self.update(progress=None)
-                self.refresh(send)
-                if not set(LOOPS.values()).issubset(self.info['files']):
-                    raise TVError('GIFs verified, but the album list is incomplete. Try Prepare again.')
-                self.update(ready=True)
             elif action == 'show' and value in self.info.get('files', []):
                 self.update(follow=False)
                 self.show(send, value)
             elif action == 'follow':
-                if not self.info.get('ready'):
-                    raise TVError('Prepare the five animations first.')
                 if self.info.get('theme') != 3 or self.info.get('autoplay'):
                     raise TVError('Choose Photo Album and turn off automatic picture rotation.')
+                if not self.info.get('ready'):
+                    self.prepare(send)
                 self.retry_at = 0
                 self.update(follow=True, last=None, selected=None, warning=None)
             else:

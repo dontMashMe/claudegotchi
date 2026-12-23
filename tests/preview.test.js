@@ -29,12 +29,17 @@ function load(live=false) {
     querySelectorAll:sel=>({'[data-state]':states,'[data-scale]':scales,'[data-case]':cases})[sel]
   };
   document.body.classList.live=live;
-  let step, poll;
+  let step, poll, tvPoll;
+  ids.networks.replaceChildren = ids.tvFiles.replaceChildren = function(...items) {this.items = items;};
+  ids.actionDialog.showModal = () => { ids.actionDialog.open = true; };
+  ids.actionDialog.close = () => { ids.actionDialog.open = false; ids.actionDialog.onclose(); };
   const responses = [], actions = [];
   let enabled = false;
   const env = vm.createContext({document,AbortSignal,matchMedia:()=>({matches:false}),
-    setTimeout(fn) { poll=fn; },
+    Option:function(label,value) { this.label=label; this.value=value; },
+    setTimeout(fn,ms) { if(ms===500) poll=fn; if(ms===1500) tvPoll=fn; },
     fetch:async (url, opts)=>{
+      if (url==='/tv') return {ok:true,json:async()=>({})};
       if (url==='/integration') {
         if (opts.method==='POST') {
           const {action} = JSON.parse(opts.body);
@@ -53,18 +58,18 @@ function load(live=false) {
   for (const [,file] of html.matchAll(/<script defer src="([^"]+)"/g)) {
     vm.runInContext(fs.readFileSync(path.join(root,file),'utf8'),env,{filename:file});
   }
-  return {env,ids,states,scales,cases,step,responses,actions,poll:()=>poll()};
+  return {env,ids,states,scales,cases,step,responses,actions,poll:()=>poll(),tvPoll:()=>tvPoll()};
 }
 
 test('live mode follows events, hides missing usage, and retries when offline',async()=>{
   const {ids,responses,poll} = load(true);
   await new Promise(resolve=>setImmediate(resolve));
-  assert.equal(ids.source.textContent,'Local hooks');
+  assert.equal(ids.source.textContent,'TV disconnected');
   assert.equal(ids.status.textContent,'Offline');
   responses.push({pose:'idle',event:null},{pose:'working',event:'UserPromptSubmit'},
     {pose:'waiting',event:'PermissionRequest'},{pose:'offline',event:'PermissionRequest',stale:true});
   await poll();
-  assert.match(ids.connection.textContent,/first hook/);
+  assert.match(ids.connection.textContent,/Waiting for Claude/);
   await poll();
   assert.equal(ids.status.textContent,'Working');
   assert.doesNotMatch(ids.screen['aria-label'],/%/);
@@ -118,21 +123,16 @@ test('the last reading and its time stay on the card while the pet is offline',a
   assert.match(ids.usageNote.textContent,/while offline/);
 });
 
-test('switching cases preserves the paused scene and selected scale',()=>{
+test('one white case with preview scale and pause in the demo',()=>{
   const {env,ids,cases,scales} = load();
-  assert.deepEqual(cases.map(btn=>btn.dataset.case),['yellow','ivory']);
+  assert.equal(cases.length,0);
   ids.demo.onclick();
   ids.pause.onclick();
   scales[0].onclick();
-  for (const button of [cases[1],cases[0]]) {
-    button.onclick();
-    assert.equal(ids.device.classList.ivory,button.dataset.case==='ivory');
-    assert.deepEqual(cases.filter(btn=>btn['aria-pressed']==='true'),[button]);
-    assert.equal(env.document.body.classList.native,true);
-    assert.equal(ids.demo['aria-pressed'],'true');
-    assert.equal(ids.pause.classList.paused,true);
-    assert.equal(ids.status.textContent,'Starting');
-  }
+  assert.equal(env.document.body.classList.native,true);
+  assert.equal(ids.demo['aria-pressed'],'true');
+  assert.equal(ids.pause.classList.paused,true);
+  assert.equal(ids.status.textContent,'Starting');
 });
 
 test('demo loops, a manual pose interrupts, boot and completion return to idle',()=>{
@@ -222,63 +222,98 @@ test('each pose animates on the pixel grid with a small sprite palette',()=>{
   assert.ok(colors.size<=15);
 });
 
-test('SmallTV panel connects, prepares, shows a pose and opts into following', async()=>{
+test('Find my TV shows progress, allows cancellation and connects on retry', async()=>{
+  const {env, ids, tvPoll} = load(true);
+  await new Promise(resolve=>setImmediate(resolve));
+  const address = '192.168.10.8';
+  const reply = data => ({ok:true, json:async()=>data});
+  const sent = [];
+  let finish;
+  env.fetch = async (url, opts)=>{
+    assert.equal(url, '/tv');
+    if (!opts.body) return reply({searching:true,progress:'Checking the local network'});
+    const request = JSON.parse(opts.body);
+    assert.equal(request.address, undefined);
+    sent.push(request.action);
+    if (request.action === 'cancelFind') {
+      finish(reply({cancelled:true}));
+      return reply({});
+    }
+    if (sent.length === 1) return new Promise(resolve=>{finish=resolve;});
+    if (sent.length === 3) return {ok:false,json:async()=>({error:'No TV found'})};
+    return reply({address,theme:3,brightness:45,files:[]});
+  };
+  const pending = ids.tvFind.onclick();
+  assert.equal(ids.tvSearching.hidden,false);
+  assert.equal(ids.connectButton.disabled,true);
+  await tvPoll();
+  assert.equal(ids.searchProgress.textContent,'Checking the local network');
+  await ids.cancelFind.onclick();
+  await pending;
+  assert.equal(ids.tvSearching.hidden,true);
+  assert.equal(ids.tvAddress.disabled,false);
+  assert.equal(ids.tvMessage.textContent,'Search cancelled.');
+  await ids.tvFind.onclick();
+  assert.equal(ids.tvMessage.textContent,'No TV found');
+  assert.equal(ids.connectButton.disabled,false);
+  await ids.tvFind.onclick();
+  assert.equal(ids.tvControls.hidden,false);
+  assert.equal(ids.tvAddress.value,address);
+  assert.equal(ids.tvLevel.textContent,'45%');
+  assert.deepEqual(sent,['find','cancelFind','find','find']);
+});
+
+test('unified controls connect and follow directly, scan and confirm changes', async()=>{
   const {env, ids} = load(true);
   await new Promise(resolve=>setImmediate(resolve));
   const sent = [];
   let tv = {};
-  const wait = () => new Promise(resolve=>setImmediate(resolve));
-  env.clearTimeout = ()=>{};
-  env.Option = function(name, value) { this.value = value; };
-  env.document.createElement = () => ({
-    dataset:{}, append(){}, setAttribute(k,v){this[k] = v;},
-    getContext:()=>({fillRect(){}})
-  });
-  const button = {};
-  ids.tvConnect.querySelector = ()=>button;
-  ids.tvFiles.replaceChildren = (...items)=>{ ids.tvFiles.items = items; };
-  ids.tvPoses.children = [];
-  ids.tvPoses.append = btn=>ids.tvPoses.children.push(btn);
+  const event = {preventDefault(){}};
+  for (const id of ['tvTab','activityTab','tvPrepare','tvPoses']) assert.equal(ids[id],undefined);
   ids.tvAddress.value = '192.168.10.8';
   env.fetch = async (url, opts)=>{
     assert.equal(url,'/tv');
-    if (opts.method === 'POST') {
-      const {action,address,value} = JSON.parse(opts.body);
-      assert.equal(address,ids.tvAddress.value);
-      sent.push([action,value]);
-      if (action === 'connect') tv = {address, theme:3, brightness:32, files:['purr.gif'],
-        loops:{idle:'cgnap.gif',working:'cgwork.gif',waiting:'cgwave.gif',done:'cgdone.gif',offline:'cgoff.gif'}};
-      if (action === 'prepare') tv = {...tv, ready:true, files:['purr.gif','cgwork.gif']};
-      if (action === 'show') tv = {...tv, last:value};
-      if (action === 'follow' || action === 'stop') tv = {...tv, follow:action==='follow'};
-    }
+    const {action,address,value} = JSON.parse(opts.body);
+    assert.equal(address,ids.tvAddress.value);
+    sent.push([action,value]);
+    if (action === 'connect') tv = {address, theme:3, brightness:32, files:['purr.gif']};
+    if (action === 'follow' || action === 'stop') tv = {...tv, follow:action==='follow'};
+    if (action === 'scan') return {ok:true,json:async()=>({networks:[{ssid:'<Home>',signal:70}]})};
+    if (action === 'join') return {ok:true,json:async()=>({acknowledged:true})};
     return {ok:true,json:async()=>tv};
   };
-  ids.tvTab.onclick();
-  await wait();
-  assert.equal(ids.activityPanel.hidden,true);
   assert.equal(ids.tvControls.hidden,true);
-  ids.tvConnect.onsubmit({preventDefault(){}});
-  await wait();
+  await ids.tvConnect.onsubmit(event);
   assert.equal(ids.tvControls.hidden,false);
   assert.equal(ids.tvLevel.textContent,'32%');
   assert.equal(ids.tvFiles.value,'purr.gif');
-  assert.equal(ids.tvFollow.hidden,true);
-  await ids.tvPrepare.onclick();
-  assert.equal(ids.tvFollow.hidden,false);
   ids.tvUsage.checked = true;
   await ids.tvUsage.onchange();
-  assert.equal(ids.tvPoses.children.length,5);
-  await ids.tvPoses.children[1].onclick();
-  assert.equal(ids.tvPoses.children[1]['aria-pressed'],true);
   await ids.tvFollow.onclick();
   assert.equal(ids.tvShow.disabled,true);
   await ids.tvFollow.onclick();
   await ids.tvShow.onclick();
-  assert.deepEqual(sent, [['connect',undefined],['prepare',undefined],['usage',true],['show','cgwork.gif'],
-    ['follow',undefined],['stop',undefined],['show','purr.gif']]);
-  ids.activityTab.onclick();
-  assert.equal(ids.tvPanel.hidden,true);
+  await ids.wifiScan.onclick();
+  assert.equal(ids.networks.items[1].value,'<Home>');
+  ids.networks.value = '<Home>';
+  ids.networks.onchange();
+  assert.equal(ids.ssid.value,'<Home>');
+  ids.tvReset.onclick();
+  assert.equal(ids.actionDialog.open,true);
+  ids.resetWord.value = 'no';
+  ids.confirmForm.onsubmit(event);
+  ids.cancelAction.onclick();
+  ids.tvReboot.onclick();
+  ids.cancelAction.onclick();
+  ids.wifiPassword.value = 'a&b 7';
+  ids.joinForm.onsubmit(event);
+  assert.equal(ids.actionDialog.open,true);
+  assert.deepEqual(sent, [['connect',undefined],['usage',true],['follow',undefined],
+    ['stop',undefined],['show','purr.gif'],['scan',undefined]]);
+  await ids.confirmForm.onsubmit(event);
+  assert.equal(ids.wifiPassword.value,'');
+  assert.equal(ids.tvControls.hidden,true);
+  assert.deepEqual(sent.at(-1),['join',{confirm:'JOIN',ssid:'<Home>',password:'a&b 7',open:false}]);
 });
 
 test('user integration is opt-in and usage preview distinguishes sample data', async()=>{

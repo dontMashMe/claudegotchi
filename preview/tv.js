@@ -1,22 +1,12 @@
 // Only the local helper talks to the TV. No device requests from the offline demo.
 function mountTV() {
   const el = id => document.getElementById(id);
-  const panel = el('tvPanel'), form = el('tvConnect'), controls = el('tvControls');
-  const files = el('tvFiles'), brightness = el('tvBrightness'), message = el('tvMessage');
-  let info = {}, busy = false, timer, revision = 0;
+  const files = el('tvFiles'), brightness = el('tvBrightness');
+  const dialog = el('actionDialog'), network = el('networks'), password = el('wifiPassword');
+  let info = {}, busy = false, revision = 0, pending = null;
 
-  function tab(tv) {
-    panel.hidden = !tv;
-    el('activityPanel').hidden = tv;
-    el('activityTab').setAttribute('aria-pressed', !tv);
-    el('tvTab').setAttribute('aria-pressed', tv);
-    if (tv) poll();
-    else clearTimeout(timer);
-  }
-  el('activityTab').onclick = () => tab(false);
-  el('tvTab').onclick = () => tab(true);
-
-  function note(text, error = false) {
+  function note(text, error = false, wifi = false) {
+    const message = el(wifi ? 'wifiMessage' : 'tvMessage');
     message.textContent = text;
     message.classList.toggle('error', error);
   }
@@ -24,44 +14,61 @@ function mountTV() {
     el('tvLevel').textContent = brightness.value + '%';
     brightness.style.setProperty('--pct', ((brightness.value - 11) / 89 * 100) + '%');
   }
-  function poses() {
-    if (el('tvPoses').children.length) return;
-    const labels = {idle:'Nap', working:'Work', waiting:'Wait', done:'Done', offline:'Offline'};
-    for (const [pose, file] of Object.entries(info.loops)) {
-      const button = document.createElement('button');
-      const icon = document.createElement('canvas');
-      icon.width = 52;
-      icon.height = 43;
-      const ctx = icon.getContext('2d');
-      paintPet((x,y,w,h,color) => {
-        ctx.fillStyle = color;
-        ctx.fillRect(x+26,y+42,w,h);
-      }, pose, pose === 'done' ? 3 : 1, false);
-      button.append(icon, labels[pose]);
-      button.dataset.file = file;
-      button.onclick = () => command('show', file);
-      el('tvPoses').append(button);
-    }
+  function clearPassword() {
+    password.value = '';
+    el('wifiOpen').checked = false;
+    password.disabled = false;
+    password.required = true;
+  }
+  function clearNetwork() {
+    network.replaceChildren(new Option('Scan to find nearby networks', ''));
+    network.disabled = true;
+    el('ssid').value = '';
+    clearPassword();
+    note('', false, true);
+  }
+  function searching(active, progress) {
+    el('tvFind').hidden = active;
+    el('tvSearching').hidden = !active;
+    el('tvAddress').disabled = active;
+    if (!active) el('cancelFind').disabled = false;
+    el('searchProgress').textContent = el('cancelFind').disabled
+      ? 'Stopping search…' : progress || 'Looking for your TV…';
+    disableControls(active);
   }
   function render(next, reset = false) {
-    const changed = reset || info.address !== next.address;
     const old = info;
     info = next;
-    form.hidden = !!info.address;
-    controls.hidden = !info.address;
-    if (!info.address) return;
-    poses();
-    const settings = el('tvSettings');
-    settings.href = 'http://' + info.address + '/settings.html';
-    settings.textContent = info.address + ' ↗';
+    const connected = !!info.address;
+    if (old.address !== info.address) {
+      clearNetwork();
+      note('');
+      if (dialog.open) dialog.close();
+      el('devicePanel').open = false;
+    }
+    const source = el('source');
+    source.textContent = info.warning ? 'TV unavailable' : !connected ? 'TV disconnected'
+      : info.follow ? 'Following Claude' : 'TV connected';
+    source.classList.toggle('online', connected && !info.warning);
+    el('tvConnect').hidden = el('setupWifi').hidden = connected;
+    for (const id of ['tvDisconnect','tvControls','wifiControls','devicePanel']) {
+      el(id).hidden = !connected;
+    }
+    if (!connected) return;
+    const base = 'http://' + info.address;
+    el('tvSettings').href = base + '/settings.html';
+    el('tvSettings').textContent = info.address + ' ↗';
+    el('stockNetwork').href = base + '/network.html';
     el('tvDetails').textContent = [info.version, info.free == null ? '' :
       Math.floor(info.free / 1024) + ' KB free'].filter(Boolean).join(' · ');
+    const changed = reset || old.address !== info.address;
     if (changed || info.brightness !== old.brightness) {
       brightness.value = info.brightness ?? 50;
       level();
-      if (info.brightness == null) el('tvLevel').textContent = 'Set to 50%';
+      if (info.brightness == null) el('tvLevel').textContent = '—';
       else if (info.brightness < 11) el('tvLevel').textContent = info.brightness + '%';
     }
+    if (changed || info.delay !== old.delay) el('wifiDelay').value = info.delay ?? '';
     const album = info.theme === 3;
     el('tvAlbum').hidden = album;
     el('tvRotation').hidden = !info.autoplay;
@@ -72,85 +79,210 @@ function mountTV() {
       else if (names.includes('purr.gif')) files.value = 'purr.gif';
     }
     el('tvShow').disabled = !album || !names.length || info.follow;
-    el('tvPrepare').hidden = !!info.ready;
-    el('usageOption').hidden = !info.ready;
     el('tvUsage').checked = !!info.usage;
-    el('usageHint').hidden = !info.ready || !info.usage;
-    el('tvFollow').hidden = !info.ready;
+    el('usageHint').hidden = !info.usage;
     el('tvFollow').disabled = !info.follow && (!album || info.autoplay);
     el('tvFollow').textContent = info.follow ? 'Stop following' : 'Follow Claude';
-    for (const btn of el('tvPoses').children) {
-      btn.disabled = !album || !info.ready || info.follow;
-      btn.setAttribute('aria-pressed', (info.selected || info.last) === btn.dataset.file);
-    }
-    el('tvHint').textContent = !info.ready ? 'Uploads missing GIFs and verifies all five. About 195 KB in total.'
-      : info.follow ? 'Following local Code sessions while the helper runs.'
-      : !album ? 'Choose Use album to show the cat.' : 'Tap a cat to test it on the TV.';
-    if (info.progress || info.warning || info.follow) {
-      const issue = info.warning || (info.usage && info.usageError);
-      note(info.progress || issue || info.usageStatus ||
-        (info.last ? 'Last sent · ' + info.last : 'Waiting for first update…'), !!issue);
-    }
+    el('tvFollow').classList.toggle('following', !!info.follow);
+    el('tvHint').textContent = info.albumError ? info.albumError
+      : info.follow ? info.usageStatus || 'Your TV follows Claude while the helper runs.'
+      : !album ? 'Switch to Photo Album to follow Claude.'
+      : !info.ready ? 'Checks the album and adds any missing GIFs (up to 195 KB).' : '';
+    const issue = info.warning || (info.usage && info.usageError);
+    if (info.progress || issue) note(info.progress || issue, !info.progress);
+    else if (old.warning || old.usageError || old.progress) note('');
   }
+
   async function poll() {
-    clearTimeout(timer);
     const at = revision;
     try {
       const response = await fetch('/tv', {cache:'no-store', signal:AbortSignal.timeout(3000)});
       if (!response.ok) throw Error();
       const data = await response.json();
-      if (at === revision && (!busy || data.progress)) render(data);
+      if (at === revision && data.searching) {
+        if (info.address) render({});
+        searching(true, data.progress);
+      } else if (at === revision && (!busy || data.progress)) {
+        if (!busy && !el('tvSearching').hidden) searching(false);
+        render(data);
+      }
     } catch {
-      if (!busy) note('Helper unavailable. Check its console.', true);
+      if (!busy) {
+        note('Helper unavailable. Check its console.', true);
+        el('source').textContent = 'Helper offline';
+        el('source').classList.toggle('online', false);
+      }
     }
-    clearTimeout(timer);
-    if (!panel.hidden) timer = setTimeout(poll, 1200);
+    setTimeout(poll, 1500);
   }
+
+  function showNetworks(rows) {
+    network.replaceChildren(new Option(rows.length ? 'Select a network' : 'No networks found', ''),
+      ...rows.map(({ssid,signal}) => new Option(ssid + (signal == null ? '' : ' · '+signal+'%'), ssid)));
+    network.disabled = !rows.length;
+    note(rows.length ? '' : 'No networks found. You can enter the name manually.', false, true);
+  }
+
+  function disableControls(disabled) {
+    for (const id of ['tvFind','connectButton','tvHotspot','tvDisconnect','tvControls','deviceControls','wifiControls']) {
+      el(id).disabled = disabled;
+    }
+  }
+
   async function command(action, value) {
     if (busy) return;
     busy = true;
     revision++;
-    controls.disabled = form.querySelector('button').disabled = true;
-    note(action === 'prepare' ? 'Checking the album…' : 'Contacting SmallTV…');
+    disableControls(true);
+    const wifi = ['scan','join','delay'].includes(action);
+    const rebooting = ['join','reboot','reset'].includes(action);
+    const address = action === 'connect' ? el('tvAddress').value : info.address;
+    if (action === 'find') {
+      searching(true);
+      note('');
+    } else {
+      note(action === 'scan' ? 'Scanning from the TV…' : 'Contacting SmallTV…', false, wifi);
+    }
     try {
-      const address = action === 'connect' ? el('tvAddress').value : info.address;
       const response = await fetch('/tv', {
         method:'POST', headers:{'Content-Type':'application/json'},
         body:JSON.stringify({action, address, value})
       });
       const data = await response.json();
       if (!response.ok) {
-        note(data.error || 'Check the TV address and try again.', true);
+        if (info.progress) info = {...info, progress:null};
+        note(data.error || 'Check the TV address and try again.', true, wifi);
         return;
       }
-      const result = {
-        connect:'Connected to SmallTV.', disconnect:'Disconnected. TV playback continues.',
-        usage:value ? 'Usage enabled for automatic following.' : 'Usage display off.',
-        refresh:'Album refreshed.', prepare:'All five animations verified.',
-        stop:'Following stopped. TV playback continues.', show:'Sent ' + value + ' to the TV.',
-        brightness:data.brightness === value ? 'Brightness updated.' : 'Brightness requested. Check the TV.',
-        album:data.theme === 3 ? 'Photo Album active.' : 'Theme requested. Try Refresh.'
-      };
-      note(result[action] || '');
+      if (action === 'find') {
+        if (data.cancelled) {
+          note('Search cancelled.');
+          return;
+        }
+        el('tvAddress').value = data.address;
+      }
+      if (action === 'scan') {
+        showNetworks(data.networks);
+        return;
+      }
+      if (rebooting) {
+        render({});
+        el('tvAddress').value = action === 'reboot' ? address : '';
+        el('networkPanel').open = action === 'reset';
+        const instructions = {
+          join:'Join the new Wi-Fi on this computer and choose Find my TV again.',
+          reboot:'Wait for the TV to restart, then reconnect.',
+          reset:'After reset, join GIFTV and set up Wi-Fi again.'
+        };
+        note((data.acknowledged ? 'Request sent. ' : 'No confirmation. Check the TV before retrying. ')
+          + instructions[action], !data.acknowledged);
+        return;
+      }
       render(data, ['connect','refresh','brightness'].includes(action));
+      if (['find','connect'].includes(action) && data.address === '192.168.4.1') el('networkPanel').open = true;
+      const result = {
+        usage:'', follow:'', stop:'', refresh:'', connect:'', disconnect:'Disconnected. TV playback continues.',
+        show:'Sent ' + value + ' to the TV.',
+        delay:data.delay === value ? 'Startup delay updated.' : 'Delay requested. Check TV settings.',
+        brightness:data.brightness === value ? '' : 'Brightness requested. Check the TV.',
+        album:data.theme === 3 ? '' : 'Theme requested. Try Refresh.'
+      };
+      if (!data.warning || wifi) note(result[action] || '', false, wifi);
     } catch {
-      note('Cannot reach the helper. Check its console.', true);
+      note(rebooting ? 'No confirmation. Check the TV before retrying.' :
+        'Cannot reach the helper. Check its console.', true, wifi);
     } finally {
       revision++;
       busy = false;
-      controls.disabled = form.querySelector('button').disabled = false;
+      if (action === 'find') searching(false);
+      else disableControls(false);
     }
   }
 
-  form.onsubmit = event => { event.preventDefault(); command('connect'); };
+  function ask(action) {
+    if (busy || !info.address) return;
+    const reset = action === 'reset', joining = action === 'join';
+    pending = {action, address:info.address};
+    el('actionTitle').textContent = reset ? 'Factory reset this TV?' : joining ? 'Change Wi-Fi?' : 'Reboot this TV?';
+    el('actionText').textContent = 'SmallTV at ' + info.address + '. ' + (reset
+      ? 'This restores factory settings. You may lose saved Wi-Fi and pictures. This cannot be undone.'
+      : joining ? 'Save “' + el('ssid').value + '” and restart the TV. Its IP address may change.'
+      : 'The TV will briefly disconnect. Reconnect and start following again after it restarts.');
+    el('resetLabel').hidden = !reset;
+    el('resetWord').value = '';
+    el('resetWord').required = reset;
+    el('confirmAction').textContent = reset ? 'Factory reset' : joining ? 'Save and restart' : 'Reboot TV';
+    el('confirmAction').classList.toggle('danger', reset);
+    dialog.showModal();
+  }
+  dialog.onclose = () => {
+    if (pending?.action === 'join') clearPassword();
+    pending = null;
+    el('resetWord').value = '';
+  };
+  el('cancelAction').onclick = () => dialog.close();
+  el('confirmForm').onsubmit = event => {
+    event.preventDefault();
+    if (!pending || pending.address !== info.address) return;
+    const {action} = pending;
+    if (action === 'reset' && el('resetWord').value !== 'RESET') return;
+    let value = action.toUpperCase();
+    if (action === 'join') {
+      value = {confirm:'JOIN', ssid:el('ssid').value, password:password.value, open:el('wifiOpen').checked};
+      clearPassword();
+    }
+    pending = null;
+    dialog.close();
+    return command(action, value);
+  };
+
+  el('tvFind').onclick = () => command('find');
+  el('cancelFind').onclick = async () => {
+    el('cancelFind').disabled = true;
+    searching(true);
+    try {
+      const response = await fetch('/tv', {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({action:'cancelFind'})
+      });
+      if (!response.ok) throw Error();
+    } catch {
+      note('Cannot cancel the search. Check the helper.', true);
+      el('cancelFind').disabled = false;
+    }
+  };
+  el('tvConnect').onsubmit = event => { event.preventDefault(); return command('connect'); };
+  el('tvHotspot').onclick = () => {
+    el('tvAddress').value = '192.168.4.1';
+    return command('connect');
+  };
+  el('wifiScan').onclick = () => command('scan');
+  network.onchange = () => { el('ssid').value = network.value; clearPassword(); };
+  el('ssid').oninput = () => { network.value = ''; clearPassword(); };
+  el('wifiOpen').onchange = () => {
+    password.value = '';
+    password.disabled = el('wifiOpen').checked;
+    password.required = !password.disabled;
+  };
+  el('networkPanel').ontoggle = () => { if (!el('networkPanel').open) clearPassword(); };
+  el('joinForm').onsubmit = event => { event.preventDefault(); ask('join'); };
+  el('delayApply').onclick = () => {
+    const delay = el('wifiDelay');
+    if (!delay.value || !delay.checkValidity()) return note('Enter a delay from 0 to 999 seconds.', true, true);
+    return command('delay', Number(delay.value));
+  };
+  el('tvReset').onclick = () => ask('reset');
+  el('tvReboot').onclick = () => ask('reboot');
   brightness.oninput = level;
   el('tvApply').onclick = () => command('brightness', Number(brightness.value));
   el('tvShow').onclick = () => command('show', files.value);
   el('tvUsage').onchange = () => command('usage', el('tvUsage').checked);
   el('tvFollow').onclick = () => command(info.follow ? 'stop' : 'follow');
-  for (const action of ['Refresh','Disconnect','Prepare','Album']) {
+  for (const action of ['Refresh','Disconnect','Album']) {
     el('tv' + action).onclick = () => command(action.toLowerCase());
   }
+  el('source').textContent = 'Checking TV…';
+  poll();
 }
 
 if (document.body.classList.contains('live')) mountTV();

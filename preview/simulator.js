@@ -45,7 +45,6 @@ function mountPreview() {
   const live = document.body.classList.contains('live');
   const states = document.querySelectorAll('[data-state]');
   const scales = document.querySelectorAll('[data-scale]');
-  const cases = document.querySelectorAll('[data-case]');
   const canvas = byId('screen');
   const ctx = canvas.getContext('2d', {alpha:false});
   const pause = byId('pause'), demo = byId('demo'), usage = byId('usage');
@@ -67,8 +66,8 @@ function mountPreview() {
       button.onclick = () => integration(integrated ? 'disable' : 'enable');
       note.classList.toggle('error', false);
       const scope = integrated
-        ? 'User plugin installed. Open a new local Code session in any project.'
-        : 'Playground only. Enabling installs a user plugin for activity and usage across all local Code projects.';
+        ? action ? 'Open a new local Code session in any project.' : ''
+        : 'Playground only. Enable the plugin for all local projects.';
       note.textContent = action === 'disable' ? 'User plugin removed. Restart open Code sessions. ' + scope : scope;
     } catch (error) {
       button.textContent = 'Check integration again';
@@ -126,10 +125,6 @@ function mountPreview() {
     document.body.classList.toggle('native',btn.dataset.scale==='1');
     scales.forEach(b=>b.setAttribute('aria-pressed',b===btn));
   });
-  cases.forEach(btn=>btn.onclick=()=>{
-    byId('device').classList.toggle('ivory',btn.dataset.case==='ivory');
-    cases.forEach(b=>b.setAttribute('aria-pressed',b===btn));
-  });
   pause.onclick = ()=>{ paused = !paused; sync(); };
   demo.onclick = ()=>{
     sim.toggleDemo();
@@ -140,7 +135,6 @@ function mountPreview() {
   sliders.forEach(input=>input.oninput=sync);
   if (live) {
     usage.checked = false;
-    byId('source').textContent = 'Local hooks';
     sim.select('idle');
     integration();
     followHooks();
@@ -166,8 +160,8 @@ function mountPreview() {
       : 'Open a new local Code session in Playground and send a prompt.';
     if (available) note = measured
       ? 'Last reported by Claude Code '+new Date(measured*1000).toLocaleString(undefined,
-        {weekday:'short',hour:'numeric',minute:'2-digit'})+'. Times use your local clock.'
-      : 'Reported by Claude Code. Reset times use your local clock.';
+        {weekday:'short',hour:'numeric',minute:'2-digit'})+'.'
+      : 'Reported by Claude Code.';
     else if (pose === 'offline') note = 'No current usage while offline.';
     else if (limits != null) note = 'Claude Code reported no active usage windows.';
     else if (event) note = 'Waiting for usage. After a reply, check /plugin for claudegotchi-usage.';
@@ -187,9 +181,9 @@ function mountPreview() {
       event = data.event;
       limits = data.limits;
       measured = data.measured;
-      if (!event) message = 'Listening for the first hook…';
-      else if (data.stale) message = 'No new events for 10 minutes.';
-      else if (event === 'SessionEnd') message = 'Session ended. Listening for a new one.';
+      if (!event) message = 'Waiting for Claude…';
+      else if (data.stale) message = 'Quiet for 10 minutes';
+      else if (event === 'SessionEnd') message = 'Session ended';
       else if (event === 'Interrupt') message = 'Turn interrupted.';
       else if (event === 'StopFailure') message = 'Turn ended with an error.';
       else message = titles[pose];

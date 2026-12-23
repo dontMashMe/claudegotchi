@@ -25,6 +25,7 @@ CLOCK_SLACK = 2  # A just-written file can appear slightly newer than time.time(
 USAGE_FILE = "claudegotchi-usage.json"
 ASSETS = {
     "/": ("index.html", "text/html"),
+    "/preview/winter.svg": ("preview/winter.svg", "image/svg+xml"),
     "/preview/style.css": ("preview/style.css", "text/css"),
     "/preview/pet.js": ("preview/pet.js", "text/javascript"),
     "/preview/display.js": ("preview/display.js", "text/javascript"),
@@ -247,9 +248,10 @@ class Preview(BaseHTTPRequestHandler):
             if self.path == "/integration":
                 self.integration(data.get("action"))
                 return
-            if not isinstance(data.get("address"), str):
+            address = data.get("address", "")
+            if not isinstance(address, str):
                 raise ValueError
-            info = self.server.tv.command(data.get("action"), data["address"], data.get("value"))
+            info = self.server.tv.command(data.get("action"), address, data.get("value"))
         except (ValueError, RecursionError):
             self.send_error(400)
         except TVError as exc:

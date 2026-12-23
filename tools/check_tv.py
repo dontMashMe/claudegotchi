@@ -62,8 +62,8 @@ def route_address(target):
         return None
 
 
-def find_tv():
-    """Look for the stock Ultra on the guest network, starting at its last address."""
+def find_tv(*, current_network=False, previous=None, report=print, cancelled=None):
+    """Match the stock Ultra on one local /24. The standalone command targets guest Wi-Fi."""
     def probe(address, timeout=1.5):
         status, data = request(address, '/v.json', timeout=timeout)
         if status == 200 and fields(data).get('m') == 'SmallTV-Ultra':
@@ -72,37 +72,47 @@ def find_tv():
             return f'HTTP {status}, could not confirm SmallTV-Ultra'
         return status
 
-    previous = '192.168.20.122'
-    network = IPv4Network('192.168.20.0/24')
+    previous = previous or '192.168.20.122'
     local = route_address(previous)
-    if local:
-        print(f'PC address used to reach the TV network: {local}')
+    network = IPv4Network('192.168.20.0/24')
+    if current_network:
+        try:
+            local = local_address(local or '')
+        except ValueError:
+            raise TVError('No private IPv4 network detected. Check Wi-Fi or enter the TV address.') from None
+        network = IPv4Network(f'{local}/24', strict=False)
+        if network.network_address == IPv4Address('192.168.4.0'):
+            previous = '192.168.4.1'
+    elif local:
+        report(f'PC address used to reach the TV network: {local}')
         if IPv4Address(local) not in network:
-            print('PC is using a different IP range. Check guest Wi-Fi, Ethernet and VPN routing.')
+            report('PC is using a different IP range. Check guest Wi-Fi, Ethernet and VPN routing.')
     else:
-        print('Could not determine the PC route. Check the Wi-Fi connection.')
+        report('Could not determine the PC route. Check the Wi-Fi connection.')
 
+    hosts = [str(ip) for ip in network.hosts() if str(ip) != local]
     if local == previous:
-        print(f'This PC now has the old TV address ({previous}).')
-    else:
-        print(f'Checking the last known address, {previous}...', flush=True)
+        report(f'This PC now has the old TV address ({previous}).')
+    elif previous in hosts:
+        hosts.remove(previous)
+        report(f'Checking {previous}...')
         result = probe(previous, timeout=5)
         if result == 'SmallTV-Ultra':
             return previous
-        print(f'{previous}: {result}')
+        report(f'{previous}: {result}')
 
-    hosts = [str(ip) for ip in network.hosts() if str(ip) not in (previous, local)]
-    # Only start another small batch if the last one had no match.
+    prefix = str(network.network_address).rsplit('.', 1)[0]
     batch = 12
     with ThreadPoolExecutor(max_workers=batch) as pool:
         for i in range(0, len(hosts), batch):
-            print(f'Looking for SmallTV-Ultra on 192.168.20.x ({i}/{len(hosts)} checked)...',
-                  end='\r', flush=True)
+            if cancelled and cancelled.is_set():
+                return None
+            report(f'Looking for SmallTV-Ultra on {prefix}.x ({i}/{len(hosts)} checked)...')
             checks = {pool.submit(probe, host): host for host in hosts[i:i+batch]}
             for future in as_completed(checks):
                 if future.result() == 'SmallTV-Ultra':
                     return checks[future]
-    print(f'Finished checking 192.168.20.x ({len(hosts)}/{len(hosts)} remaining addresses checked).')
+    report(f'Finished checking {prefix}.x ({len(hosts)}/{len(hosts)} remaining addresses checked).')
     return None
 
 
