@@ -9,6 +9,7 @@ import time
 from types import SimpleNamespace
 import unittest
 
+from desktop.usage_gif import identify
 from desktop.companion import ASSETS, POSES, USAGE_FILE, Preview, prepare, read_limits, snapshot
 
 
@@ -77,8 +78,23 @@ class HelperTests(unittest.TestCase):
         data = json.loads(self.request("/activity"))
         self.assertEqual(data["limits"], {"five_hour":{"percent":0,"reset":None}})
         self.assertEqual(data["pose"], "waiting")
+        self.assertEqual(data["measured"], plan.stat().st_mtime)
+
+    def test_usage_outlives_quiet_and_closed_sessions(self):
+        plan = self.root / USAGE_FILE
+        now = time.time()
+        limits = {"five_hour": {"percent": 12, "reset": now + 3600}}
+        plan.write_text(json.dumps(limits))
+        os.utime(plan, (now - 1200, now - 1200))
+        self.state.write_text("Stop")
+        os.utime(self.state, (now - 1200, now - 1200))
+        data = json.loads(self.request("/activity"))
+        self.assertTrue(data["stale"])
+        self.assertEqual(data["pose"], "offline")
+        self.assertEqual(data["limits"], limits)
+        self.assertAlmostEqual(data["measured"], now - 1200, places=2)
         self.state.write_text("SessionEnd")
-        self.assertNotIn("limits", json.loads(self.request("/activity")))
+        self.assertEqual(json.loads(self.request("/activity"))["limits"], limits)
 
     def test_independent_expiry_and_stale_usage(self):
         path = self.root / USAGE_FILE
@@ -87,8 +103,16 @@ class HelperTests(unittest.TestCase):
         os.utime(path, (1000, 1000))
         self.assertEqual(read_limits(path, 0, 1199), limits)
         self.assertEqual(read_limits(path, 0, 1200), {"seven_day":limits["seven_day"]})
-        self.assertIsNone(read_limits(path, 0, 1600))
+        self.assertEqual(read_limits(path, 0, 2999), {"seven_day":limits["seven_day"]})
+        self.assertIsNone(read_limits(path, 0, 3000))
+        # Same-tick writes can look newer than the clock. A far future file is invalid.
+        self.assertEqual(read_limits(path, 0, 999.999), limits)
+        self.assertIsNone(read_limits(path, 0, 990))
         self.assertIsNone(read_limits(path, 1001, 1200))
+        path.write_text('{"five_hour":{"percent":5,"reset":null}}')
+        os.utime(path, (1000, 1000))
+        self.assertEqual(read_limits(path, 0, 1599), {"five_hour":{"percent":5,"reset":None}})
+        self.assertIsNone(read_limits(path, 0, 1600))
         for bad in (-1, 101, "10", True, float("nan")):
             path.write_text(json.dumps({"five_hour":{"percent":bad}}))
             self.assertEqual(read_limits(path, 0, time.time()+1), {})
@@ -129,3 +153,13 @@ class HelperTests(unittest.TestCase):
         config = json.loads((project / ".claude/settings.local.json").read_text())
         self.assertNotIn("Interrupt", config["hooks"])
         self.assertIn("Stop", config["hooks"])
+
+    def test_usage_gif_is_live_only_and_sample_is_separate(self):
+        self.assertEqual(identify(self.request("/sample.gif")), (37, 64))
+        self.request("/usage.gif", 404)
+        self.state.write_text("SessionStart")
+        path = self.root / USAGE_FILE
+        path.write_text('{"five_hour":{"percent":99.9}}')
+        self.assertEqual(identify(self.request("/usage.gif")), (99, None))
+        os.utime(path, (1, 1))
+        self.request("/usage.gif", 404)

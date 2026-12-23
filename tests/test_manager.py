@@ -10,7 +10,8 @@ import unittest
 from unittest.mock import patch
 
 from desktop.companion import Preview, follow_tv
-from desktop.tv import LOOPS, SmallTV
+from desktop.tv import LOOPS, USAGE_SLOTS, SmallTV
+from desktop.usage_gif import identify
 
 ADDRESS = '192.168.10.8'
 HOST = '127.0.0.1:8000'
@@ -43,7 +44,9 @@ class ManagerTests(unittest.TestCase):
         if path == '/doUpload?dir=/image/':
             part, = BytesParser(policy=default).parsebytes(
                 f'Content-Type: {content_type}\r\n\r\n'.encode() + body).iter_parts()
-            self.assertNotIn(part.get_filename(), self.files)
+            if part.get_filename() in self.files:
+                self.assertIn(part.get_filename(), USAGE_SLOTS)
+                self.assertIsNotNone(identify(self.files[part.get_filename()]))
             self.files[part.get_filename()] = part.get_payload(decode=True)
             return 200, b'OK'
         if path.startswith('/image/'):
@@ -166,3 +169,66 @@ class ManagerTests(unittest.TestCase):
         self.assertEqual(self.settings['img'], '/image/cgnap.gif')
         del self.files['cgdone.gif']
         self.assertFalse(self.call('refresh')['follow'])
+
+    def test_idle_only_snapshot_rate_limit_rotation_and_reuse(self):
+        self.call('connect')
+        self.call('prepare')
+        self.call('follow')
+        self.requests.clear()
+        readings = {'five_hour': {'percent': 37.9}, 'seven_day': {'percent': 64}}
+        self.tv.sync('idle', readings)
+        self.call('usage', True)
+        self.tv.sync('working', readings)
+        self.assertNotIn('/doUpload?dir=/image/', self.requests)
+        self.tv.sync('idle', readings)
+        first = self.tv.info['last']
+        self.assertIn(first, USAGE_SLOTS)
+        self.assertEqual(identify(self.files[first]), (37, 64))
+        self.tv.sync('idle', {'five_hour': {'percent': 39}, 'seven_day': {'percent': 64}})
+        self.assertEqual(self.tv.info['last'], first)
+        self.tv.sync('idle', {'five_hour': {'percent': 42}})
+        self.assertEqual(self.tv.info['last'], LOOPS['idle'])
+        self.assertEqual(self.requests.count('/doUpload?dir=/image/'), 1)
+        for pct in [42, 51, 42]:
+            self.tv.next_upload = 0
+            self.tv.sync('idle', {'five_hour': {'percent': pct}})
+            self.assertEqual(identify(self.files[self.tv.info['last']]), (pct, None))
+        self.assertEqual(len(self.files), 9)
+        self.assertEqual(self.requests.count('/doUpload?dir=/image/'), 3)
+        self.tv.sync('idle', None)
+        self.assertEqual(self.tv.info['last'], LOOPS['idle'])
+        self.tv.sync('offline', readings)
+        self.assertEqual(self.tv.info['last'], LOOPS['offline'])
+
+    def test_user_files_and_failed_verification_never_selected(self):
+        self.call('connect')
+        self.call('prepare')
+        self.call('usage', True)
+        self.call('follow')
+        self.requests.clear()
+        self.files.update(dict.fromkeys(USAGE_SLOTS, b'unrelated'))
+        self.tv.sync('idle', {'five_hour': {'percent': 100}})
+        self.assertNotIn('/doUpload?dir=/image/', self.requests)
+        self.assertTrue(self.tv.info['usageError'])
+        self.assertEqual(self.tv.info['last'], LOOPS['idle'])
+        del self.files[USAGE_SLOTS[0]]
+        self.tv.next_upload = 0
+        self.tv.sync('idle', {'five_hour': {'percent': 100}}, lambda: ('working', (100, None)))
+        self.assertEqual(self.tv.info['last'], LOOPS['idle'])
+        self.assertEqual(self.files[USAGE_SLOTS[1]], b'unrelated')
+
+    def test_failed_gif_download_keeps_hooks_working(self):
+        self.call('connect')
+        self.call('prepare')
+        self.call('usage', True)
+        self.call('follow')
+        def corrupt(host, path, *args):
+            if path.startswith('/image/cguse'):
+                return 200, b''
+            return self.device(host, path, *args)
+        with patch('desktop.tv.request', corrupt), patch('tools.check_tv.sleep'):
+            self.tv.sync('idle', {'five_hour': {'percent': 0}})
+        self.assertIn('Cannot verify', self.tv.info['usageError'])
+        self.assertEqual(self.tv.info['last'], LOOPS['idle'])
+        self.tv.sync('waiting')
+        self.assertEqual(self.tv.info['last'], LOOPS['waiting'])

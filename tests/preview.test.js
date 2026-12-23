@@ -30,10 +30,19 @@ function load(live=false) {
   };
   document.body.classList.live=live;
   let step, poll;
-  const responses = [];
+  const responses = [], actions = [];
+  let enabled = false;
   const env = vm.createContext({document,AbortSignal,matchMedia:()=>({matches:false}),
     setTimeout(fn) { poll=fn; },
-    fetch:async url=>{
+    fetch:async (url, opts)=>{
+      if (url==='/integration') {
+        if (opts.method==='POST') {
+          const {action} = JSON.parse(opts.body);
+          actions.push(action);
+          enabled = action==='enable';
+        }
+        return {ok:true,json:async()=>({enabled})};
+      }
       assert.equal(url,'/activity');
       const data=responses.shift();
       if (!data) throw new Error('helper stopped');
@@ -44,7 +53,7 @@ function load(live=false) {
   for (const [,file] of html.matchAll(/<script defer src="([^"]+)"/g)) {
     vm.runInContext(fs.readFileSync(path.join(root,file),'utf8'),env,{filename:file});
   }
-  return {env,ids,states,scales,cases,step,responses,poll:()=>poll()};
+  return {env,ids,states,scales,cases,step,responses,actions,poll:()=>poll()};
 }
 
 test('live mode follows events, hides missing usage, and retries when offline',async()=>{
@@ -92,6 +101,21 @@ test('live limits refresh even in the same pose, respect priority and clear on l
   await poll();
   assert.equal(ids.status.textContent,'Offline');
   assert.equal(ids.seven_day.textContent,'—');
+});
+
+test('the last reading and its time stay on the card while the pet is offline',async()=>{
+  const {ids,responses,poll} = load(true);
+  await new Promise(resolve=>setImmediate(resolve));
+  responses.push({pose:'offline',event:'Stop',stale:true,measured:1893450000,
+    limits:{five_hour:{percent:12,reset:1893456000}}},{pose:'offline',event:'Stop',stale:true,limits:null});
+  await poll();
+  assert.equal(ids.status.textContent,'Offline');
+  assert.equal(ids.five_hour.textContent,'12%');
+  assert.match(ids.usageNote.textContent,/Last reported/);
+  assert.doesNotMatch(ids.screen['aria-label'],/%/);
+  await poll();
+  assert.equal(ids.five_hour.textContent,'—');
+  assert.match(ids.usageNote.textContent,/while offline/);
 });
 
 test('switching cases preserves the paused scene and selected scale',()=>{
@@ -242,6 +266,8 @@ test('SmallTV panel connects, prepares, shows a pose and opts into following', a
   assert.equal(ids.tvFollow.hidden,true);
   await ids.tvPrepare.onclick();
   assert.equal(ids.tvFollow.hidden,false);
+  ids.tvUsage.checked = true;
+  await ids.tvUsage.onchange();
   assert.equal(ids.tvPoses.children.length,5);
   await ids.tvPoses.children[1].onclick();
   assert.equal(ids.tvPoses.children[1]['aria-pressed'],true);
@@ -249,8 +275,24 @@ test('SmallTV panel connects, prepares, shows a pose and opts into following', a
   assert.equal(ids.tvShow.disabled,true);
   await ids.tvFollow.onclick();
   await ids.tvShow.onclick();
-  assert.deepEqual(sent, [['connect',undefined],['prepare',undefined],['show','cgwork.gif'],
+  assert.deepEqual(sent, [['connect',undefined],['prepare',undefined],['usage',true],['show','cgwork.gif'],
     ['follow',undefined],['stop',undefined],['show','purr.gif']]);
   ids.activityTab.onclick();
   assert.equal(ids.tvPanel.hidden,true);
+});
+
+test('user integration is opt-in and usage preview distinguishes sample data', async()=>{
+  const {ids,actions,responses,poll} = load(true);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(actions,[]);
+  assert.equal(ids.integrationButton.textContent,'Enable Claude integration');
+  assert.equal(ids.usagePreview.href,'/sample.gif');
+  await ids.integrationButton.onclick();
+  assert.equal(ids.integrationButton.textContent,'Disable Claude integration');
+  responses.push({pose:'idle',event:'Stop',limits:{five_hour:{percent:0}}});
+  await poll();
+  assert.equal(ids.usagePreview.href,'/usage.gif');
+  await ids.integrationButton.onclick();
+  assert.deepEqual(actions,['enable','disable']);
+  assert.match(ids.integrationNote.textContent,/Playground only/);
 });

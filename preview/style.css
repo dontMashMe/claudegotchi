@@ -334,3 +334,17 @@ input:disabled { opacity: .5; cursor: default }
   color: #543999;
 }
 #tvMessage.error, #tvRotation { background: #fff1ed; color: #913625 }
+
+.integration { border-bottom: 1px solid var(--rule); padding-bottom: 16px; margin-bottom: 16px }
+#integrationButton {
+  width: 100%; padding: 10px 6px; border: 1px solid #d6c9fa;
+  border-radius: 12px; color: #5638a9; background: #f5f2fd;
+}
+#integrationButton:hover { background: #efe9ff }
+#integrationButton:disabled { opacity: .65; cursor: default }
+#integrationNote, #usageHint { margin-top: 7px; color: #635974; font-size: 12px }
+#integrationNote.error { color: #913625 }
+#usagePreview { color: var(--accent); font-size: 13px }
+#usageOption:not([hidden]) { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; cursor: pointer }
+#tvPanel #tvUsage { flex: none; width: 17px; height: 17px; accent-color: var(--accent) }
+#usageHint { margin: -4px 0 12px }

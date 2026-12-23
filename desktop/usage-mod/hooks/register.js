@@ -12,7 +12,8 @@ export function register(on) {
         if (reset !== null && !Number.isFinite(reset)) continue;
         limits[kind] = {percent: percentUsed, reset: reset === null ? null : reset / 1000};
       }
-      await $.fs.write(target, JSON.stringify(limits));
+      // An empty measurement says nothing new. Keep the last reading until it resets.
+      if (Object.keys(limits).length) await $.fs.write(target, JSON.stringify(limits));
     } catch {
       // Usage is optional. A failed write must never interrupt a turn.
     }

@@ -51,6 +51,34 @@ function mountPreview() {
   const pause = byId('pause'), demo = byId('demo'), usage = byId('usage');
   const sliders = [byId('session'),byId('week')];
   let liveValues = [null,null];
+  let integrated = false;
+  async function integration(action) {
+    const button = byId('integrationButton'), note = byId('integrationNote');
+    button.disabled = true;
+    try {
+      const options = action ? {
+        method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({action})
+      } : {cache:'no-store'};
+      const response = await fetch('/integration', options);
+      const data = await response.json();
+      if (!response.ok) throw Error(data.error || 'Check the Claude plugin folder.');
+      integrated = data.enabled;
+      button.textContent = integrated ? 'Disable Claude integration' : 'Enable Claude integration';
+      button.onclick = () => integration(integrated ? 'disable' : 'enable');
+      note.classList.toggle('error', false);
+      const scope = integrated
+        ? 'User plugin installed. Open a new local Code session in any project.'
+        : 'Playground only. Enabling installs a user plugin for activity and usage across all local Code projects.';
+      note.textContent = action === 'disable' ? 'User plugin removed. Restart open Code sessions. ' + scope : scope;
+    } catch (error) {
+      button.textContent = 'Check integration again';
+      button.onclick = () => integration();
+      note.classList.toggle('error', true);
+      note.textContent = error.message || 'Check the local helper.';
+    } finally {
+      button.disabled = false;
+    }
+  }
   function displayValues() {
     if (live) return liveValues;
     return usage.checked ? sliders.map(input=>Number(input.value)) : null;
@@ -114,9 +142,10 @@ function mountPreview() {
     usage.checked = false;
     byId('source').textContent = 'Local hooks';
     sim.select('idle');
+    integration();
     followHooks();
   }
-  function showUsage(limits,pose,event) {
+  function showUsage(limits,measured,pose,event) {
     const values = ['five_hour','seven_day'].map(key=>{
       const window = limits?.[key];
       const percent = window?.percent ?? null;
@@ -129,9 +158,17 @@ function mountPreview() {
           {weekday:'short',hour:'numeric',minute:'2-digit'}) : '';
       return percent;
     });
-    let note = 'Open a new local Code session in Playground and send a prompt.';
-    if (pose === 'offline') note = 'Usage hidden while offline.';
-    else if (values.some(n=>n!=null)) note = 'Reported by Claude Code. Reset times use your local clock.';
+    const available = values.some(n=>n!=null);
+    const link = byId('usagePreview');
+    link.href = available ? '/usage.gif' : '/sample.gif';
+    link.textContent = available ? 'Usage GIF ↗' : 'Sample GIF ↗';
+    let note = integrated ? 'Open a new local Code session and send a prompt.'
+      : 'Open a new local Code session in Playground and send a prompt.';
+    if (available) note = measured
+      ? 'Last reported by Claude Code '+new Date(measured*1000).toLocaleString(undefined,
+        {weekday:'short',hour:'numeric',minute:'2-digit'})+'. Times use your local clock.'
+      : 'Reported by Claude Code. Reset times use your local clock.';
+    else if (pose === 'offline') note = 'No current usage while offline.';
     else if (limits != null) note = 'Claude Code reported no active usage windows.';
     else if (event) note = 'Waiting for usage. After a reply, check /plugin for claudegotchi-usage.';
     byId('usageNote').textContent = note;
@@ -141,14 +178,15 @@ function mountPreview() {
   }
   async function followHooks() {
     let pose = 'offline', event = null, message = 'Helper disconnected. Retrying…';
-    let limits = null;
+    let limits = null, measured = null;
     try {
       const response = await fetch('/activity', {cache:'no-store', signal:AbortSignal.timeout(2500)});
       if (!response.ok) throw new Error();
       const data = await response.json();
       pose = data.pose;
       event = data.event;
-      if (pose !== 'offline') limits = data.limits;
+      limits = data.limits;
+      measured = data.measured;
       if (!event) message = 'Listening for the first hook…';
       else if (data.stale) message = 'No new events for 10 minutes.';
       else if (event === 'SessionEnd') message = 'Session ended. Listening for a new one.';
@@ -160,7 +198,7 @@ function mountPreview() {
     }
     if (byId('connection').textContent !== message) byId('connection').textContent = message;
     byId('event').textContent = event || '—';
-    const usageChanged = showUsage(limits,pose,event);
+    const usageChanged = showUsage(limits,measured,pose,event);
     const poseChanged = pose !== sim.activity;
     if (poseChanged) sim.select(pose);
     if (poseChanged || usageChanged) sync();

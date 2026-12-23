@@ -27,14 +27,15 @@ test('mod passes events unchanged and writes only the two allowed windows', asyn
   assert.deepEqual(saved,{five_hour:{percent:23.5,reset:1893456000},seven_day:{percent:0,reset:null}});
 });
 
-test('missing or malformed usage clears readings, and write failures never block Claude', async()=>{
+test('missing or malformed usage keeps the last reading, and write failures never block Claude', async()=>{
   const measure = setup();
   for (const rateLimits of [[],undefined,[{kind:'five_hour',percentUsed:101},
     {kind:'seven_day',percentUsed:90,resetsAt:'invalid'}]]) {
     let saved;
     await measure({fs:{write:async (_,text)=>{saved=text;}}},{rateLimits},()=>{});
-    assert.equal(saved,'{}');
+    assert.equal(saved,undefined);
   }
   const $ = {fs:{write:async ()=>{throw Error('denied');}}};
-  assert.equal(await measure($,{},()=>true),true);
+  const rateLimits = [{kind:'five_hour',percentUsed:1}];
+  assert.equal(await measure($,{rateLimits},()=>true),true);
 });

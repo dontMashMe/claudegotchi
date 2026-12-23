@@ -67,7 +67,14 @@
             Latest event
             <strong id="event">None yet</strong>
           </div>
-          <h2>Plan usage</h2>
+          <div class="integration">
+            <button type="button" id="integrationButton" disabled>Checking integration…</button>
+            <div id="integrationNote" role="status">Checking the user plugin…</div>
+          </div>
+          <div class="row">
+            <h2>Plan usage</h2>
+            <a id="usagePreview" href="/sample.gif" target="_blank" rel="noopener">Sample GIF ↗</a>
+          </div>
           <div class="plan-window">
             <div class="row">5-hour window <strong id="five_hour">—</strong></div>
             <progress id="five_hourBar" max="100" aria-label="5-hour usage" hidden></progress>
@@ -118,6 +125,11 @@
               <h2>Cat animations</h2>
               <div id="tvPoses" role="group" aria-label="Show a pose on the TV"></div>
               <button id="tvPrepare" class="primary">Prepare 5 animations</button>
+              <label id="usageOption" hidden>
+                <input type="checkbox" id="tvUsage" aria-describedby="usageHint">
+                Show usage while napping
+              </label>
+              <div id="usageHint" hidden>While following, two GIFs on the TV store recent plan readings. Updates are at least 2 minutes apart.</div>
               <button id="tvFollow" class="primary" hidden>Follow Claude</button>
               <div id="tvHint"></div>
             </div>

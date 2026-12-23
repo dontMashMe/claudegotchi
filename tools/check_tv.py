@@ -1,11 +1,13 @@
 """Check the SmallTV-Ultra album. Read-only unless --upload is supplied."""
 from argparse import ArgumentParser
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from functools import partial
 from http.client import HTTPConnection, HTTPException
 from ipaddress import IPv4Address, IPv4Network
 import json
 from pathlib import Path
 from secrets import token_hex
+import socket
 import sys
 from time import sleep
 from urllib.parse import unquote, urlsplit
@@ -27,11 +29,11 @@ def local_address(value):
     return str(address)
 
 
-def request(address, path, body=None, content_type=None):
+def request(address, path, body=None, content_type=None, *, timeout=5):
     headers = {'Connection': 'close'}
     if body is not None:
         headers['Content-Type'] = content_type
-    conn = HTTPConnection(address, timeout=20 if body is not None else 5)
+    conn = HTTPConnection(address, timeout=20 if body is not None else timeout)
     try:
         conn.request('POST' if body is not None else 'GET', path, body=body, headers=headers)
         response = conn.getresponse()
@@ -48,6 +50,60 @@ def fields(data):
         return obj if isinstance(obj, dict) else {}
     except (ValueError, RecursionError):
         return {}
+
+
+def route_address(target):
+    """Ask the OS which local IPv4 address it would use. No datagram is sent."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.connect((target, 80))
+            return sock.getsockname()[0]
+    except OSError:
+        return None
+
+
+def find_tv():
+    """Look for the stock Ultra on the guest network, starting at its last address."""
+    def probe(address, timeout=1.5):
+        status, data = request(address, '/v.json', timeout=timeout)
+        if status == 200 and fields(data).get('m') == 'SmallTV-Ultra':
+            return 'SmallTV-Ultra'
+        if isinstance(status, int):
+            return f'HTTP {status}, could not confirm SmallTV-Ultra'
+        return status
+
+    previous = '192.168.20.122'
+    network = IPv4Network('192.168.20.0/24')
+    local = route_address(previous)
+    if local:
+        print(f'PC address used to reach the TV network: {local}')
+        if IPv4Address(local) not in network:
+            print('PC is using a different IP range. Check guest Wi-Fi, Ethernet and VPN routing.')
+    else:
+        print('Could not determine the PC route. Check the Wi-Fi connection.')
+
+    if local == previous:
+        print(f'This PC now has the old TV address ({previous}).')
+    else:
+        print(f'Checking the last known address, {previous}...', flush=True)
+        result = probe(previous, timeout=5)
+        if result == 'SmallTV-Ultra':
+            return previous
+        print(f'{previous}: {result}')
+
+    hosts = [str(ip) for ip in network.hosts() if str(ip) not in (previous, local)]
+    # Only start another small batch if the last one had no match.
+    batch = 12
+    with ThreadPoolExecutor(max_workers=batch) as pool:
+        for i in range(0, len(hosts), batch):
+            print(f'Looking for SmallTV-Ultra on 192.168.20.x ({i}/{len(hosts)} checked)...',
+                  end='\r', flush=True)
+            checks = {pool.submit(probe, host): host for host in hosts[i:i+batch]}
+            for future in as_completed(checks):
+                if future.result() == 'SmallTV-Ultra':
+                    return checks[future]
+    print(f'Finished checking 192.168.20.x ({len(hosts)}/{len(hosts)} remaining addresses checked).')
+    return None
 
 
 def check(read):
@@ -176,8 +232,24 @@ def upload_gif(send):
 if __name__ == '__main__':
     parser = ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument('address', nargs='?', help='TV IP or local settings URL')
-    parser.add_argument('--upload', action='store_true', help='upload, verify and select purr.gif')
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument('--find', action='store_true', help='find the Ultra on 192.168.20.x')
+    modes.add_argument('--upload', action='store_true', help='upload, verify and select purr.gif')
     args = parser.parse_args()
+    if args.find:
+        if args.address:
+            parser.error('--find searches 192.168.20.x and takes no address')
+        try:
+            found = find_tv()
+        except KeyboardInterrupt:
+            sys.exit('Search cancelled.')
+        if not found:
+            sys.exit('No Ultra identified. Photo Album can keep playing offline.\n'
+                     'Power-cycle the TV and look for GIFTV Wi-Fi in the first minute.\n'
+                     'If it appears, join GIFTV and open http://192.168.4.1/network.html\n'
+                     'Otherwise check the router guest client list for the current TV IP.')
+        print(f'\nSmallTV-Ultra found at {found}\nOpen http://{found}/settings.html')
+        sys.exit(0)
     if args.upload:
         print('This will add kitty.gif as purr.gif and select it after verification.')
     try:

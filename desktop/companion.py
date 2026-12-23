@@ -1,4 +1,4 @@
-"""Local Claudegotchi preview for one Claude Code test project. Python 3.10+."""
+"""Local Claudegotchi helper for Claude Code and SmallTV. Python 3.10+."""
 import argparse
 import json
 import os
@@ -15,10 +15,13 @@ HERE = Path(__file__).resolve().parent
 # -I omits the repository even when running this file directly.
 if __name__ == "__main__":
     sys.path.insert(0, str(HERE.parent))
+from desktop import usage_gif
+from desktop.integration import Integration, IntegrationError
 from desktop.tv import SmallTV, TVError
 
 HOST = "127.0.0.1"
 MAX_AGE = 600
+CLOCK_SLACK = 2  # A just-written file can appear slightly newer than time.time().
 USAGE_FILE = "claudegotchi-usage.json"
 ASSETS = {
     "/": ("index.html", "text/html"),
@@ -41,7 +44,7 @@ POSES = {
 }
 
 
-def settings(state, interrupt):
+def settings(state, interrupt, script=HERE / "signal_pet.py"):
     # Exec form preserves path boundaries on Windows, macOS and Linux.
     hooks = {}
     for event in POSES:
@@ -50,7 +53,7 @@ def settings(state, interrupt):
         command = {
             "type": "command",
             "command": sys.executable,
-            "args": ["-I", "-S", str(HERE / "signal_pet.py"), str(state), event],
+            "args": ["-I", "-S", str(script), str(state), event],
             "timeout": 3,
             "onFailure": "continue",
         }
@@ -81,14 +84,24 @@ def prepare(home, interrupt=False):
     return project, state
 
 
+def usage_module(target):
+    text = (HERE / "usage-mod/hooks/register.js").read_text(encoding="utf-8")
+    return text.replace(f"'{USAGE_FILE}'", json.dumps(str(target)))
+
+
+def user_plugin(config_dir, state, interrupt=False):
+    dest = config_dir / "skills" / "claudegotchi-usage"
+    hooks = settings(state, interrupt, dest / "signal_pet.py")["hooks"]
+    return Integration(dest, hooks, usage_module(state.with_name(USAGE_FILE)))
+
+
 def install_usage_mod(project, target):
     """Keep the mod in this Playground. Never overwrite an existing plugin."""
     dest = project / ".claude/skills/claudegotchi-usage"
     files = {}
     for path in (".claude-plugin/plugin.json", "hooks/hooks.json", "hooks/register.js"):
-        text = (HERE / "usage-mod" / path).read_text(encoding="utf-8")
-        if path == "hooks/register.js":
-            text = text.replace(f"'{USAGE_FILE}'", json.dumps(str(target)))
+        text = (usage_module(target) if path == "hooks/register.js" else
+                (HERE / "usage-mod" / path).read_text(encoding="utf-8"))
         files[dest / path] = text
     if dest.exists():
         if any(not p.is_file() or p.read_text(encoding="utf-8") != v for p, v in files.items()):
@@ -108,11 +121,15 @@ def install_usage_mod(project, target):
 
 
 def read_limits(path, started, now):
-    """None means no fresh measurement. An empty dict means no usable windows."""
+    """Keep each window until it resets, or for MAX_AGE if it has no reset time.
+
+    None means no current measurement. An empty dict means no usable windows.
+    """
     try:
         with path.open("rb") as file:
             stamp = os.fstat(file.fileno()).st_mtime
-            if stamp < started or not 0 <= now - stamp < MAX_AGE:
+            age = now - stamp
+            if stamp < started or age < -CLOCK_SLACK:
                 return None
             raw = json.loads(file.read(1024))
     except (OSError, ValueError, RecursionError):
@@ -128,10 +145,13 @@ def read_limits(path, started, now):
         percent, reset = window.get("percent"), window.get("reset")
         if type(percent) not in (int, float) or not 0 <= percent <= 100:
             continue
-        if reset is not None and (type(reset) not in (int, float) or not now < reset < 253402300800):
+        if reset is None:
+            if age >= MAX_AGE:
+                continue
+        elif type(reset) not in (int, float) or not now < reset < 253402300800:
             continue
         limits[key] = {"percent": percent, "reset": reset}
-    return limits
+    return None if not limits and age >= MAX_AGE else limits
 
 
 def snapshot(state, started, now):
@@ -152,6 +172,21 @@ def snapshot(state, started, now):
     return {"pose": "offline" if stale else pose, "event": event, "stale": stale}
 
 
+def activity(server):
+    now = time.time()
+    data = snapshot(server.state, server.started, now)
+    if data["event"]:
+        # Plan windows outlive a quiet or closed session.
+        path = server.state.with_name(USAGE_FILE)
+        data["limits"] = read_limits(path, server.started, now)
+        if data["limits"]:
+            try:
+                data["measured"] = path.stat().st_mtime
+            except OSError:
+                pass  # The reading is still valid without its timestamp.
+    return data
+
+
 class Preview(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -161,12 +196,18 @@ class Preview(BaseHTTPRequestHandler):
             self.send_error(403)
             return
         if self.path == "/activity":
-            now = time.time()
-            state = self.server.state
-            data = snapshot(state, self.server.started, now)
-            if data["event"] and data["pose"] != "offline":
-                data["limits"] = read_limits(state.with_name(USAGE_FILE), self.server.started, now)
-            body, content_type = json.dumps(data).encode(), "application/json"
+            body, content_type = json.dumps(activity(self.server)).encode(), "application/json"
+        elif self.path == "/integration":
+            self.integration("status")
+            return
+        elif self.path in ("/usage.gif", "/sample.gif"):
+            values = ((37, 64) if self.path == "/sample.gif"
+                      else usage_gif.readings(activity(self.server).get("limits")))
+            if values == (None, None):
+                self.send_error(404, "No fresh plan usage")
+                return
+            self.respond(usage_gif.render(values), "image/gif")
+            return
         elif self.path == "/tv":
             body, content_type = json.dumps(self.server.tv.info).encode(), "application/json"
         elif self.path in ASSETS:
@@ -179,13 +220,21 @@ class Preview(BaseHTTPRequestHandler):
             return
         self.respond(body, content_type)
 
+    def integration(self, action):
+        try:
+            result = self.server.integration.command(action)
+        except IntegrationError as exc:
+            self.respond(json.dumps({"error": str(exc)}).encode(), "application/json", 409)
+        else:
+            self.respond(json.dumps(result).encode(), "application/json")
+
     def do_POST(self):
         origin = f"{HOST}:{self.server.server_port}"
         if (self.headers.get("Host") != origin or self.headers.get("Origin") != "http://" + origin
                 or self.headers.get_content_type() != "application/json"):
             self.send_error(403)
             return
-        if self.path != "/tv":
+        if self.path not in ("/tv", "/integration"):
             self.send_error(404)
             return
         try:
@@ -193,7 +242,12 @@ class Preview(BaseHTTPRequestHandler):
             if not 0 < size <= 1024:
                 raise ValueError
             data = json.loads(self.rfile.read(size))
-            if not isinstance(data, dict) or not isinstance(data.get("address"), str):
+            if not isinstance(data, dict):
+                raise ValueError
+            if self.path == "/integration":
+                self.integration(data.get("action"))
+                return
+            if not isinstance(data.get("address"), str):
                 raise ValueError
             info = self.server.tv.command(data.get("action"), data["address"], data.get("value"))
         except (ValueError, RecursionError):
@@ -207,7 +261,8 @@ class Preview(BaseHTTPRequestHandler):
 
     def respond(self, body, content_type, status=200):
         self.send_response(status)
-        self.send_header("Content-Type", content_type + "; charset=utf-8")
+        self.send_header("Content-Type", content_type if content_type == "image/gif"
+                         else content_type + "; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
@@ -233,10 +288,14 @@ def check():
 
 
 def follow_tv(server, stop):
+    def current():
+        data = activity(server)
+        return data["pose"], usage_gif.readings(data.get("limits"))
+
     while not stop.wait(0.5):
         if server.tv.info.get("follow"):
-            data = snapshot(server.state, server.started, time.time())
-            server.tv.sync(data["pose"])
+            data = activity(server)
+            server.tv.sync(data["pose"], data.get("limits"), current)
 
 
 def main():
@@ -252,11 +311,13 @@ def main():
     with ThreadingHTTPServer((HOST, 0), Preview) as server:
         home = args.home.expanduser().resolve()
         project, server.state = prepare(home, args.interrupt)
+        config_dir = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude").expanduser()
+        server.integration = user_plugin(config_dir.absolute(), server.state, args.interrupt)
         server.tv = SmallTV()
         server.started = time.time()
         url = f"http://{HOST}:{server.server_port}/"
-        print(f"Preview  {url}\n\nIn Claude Desktop, start a local Code session in\n{project}\n")
-        print("Open a new session to load the Playground usage mod. Press Ctrl+C here to stop.", flush=True)
+        print(f"Preview  {url}\n\nFor Playground-only testing, start a local Code session in\n{project}\n")
+        print("Use Enable Claude integration for all local projects. Press Ctrl+C here to stop.", flush=True)
         if not args.no_browser:
             webbrowser.open(url)
         stop = Event()

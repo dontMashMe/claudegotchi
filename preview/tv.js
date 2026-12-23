@@ -73,6 +73,9 @@ function mountTV() {
     }
     el('tvShow').disabled = !album || !names.length || info.follow;
     el('tvPrepare').hidden = !!info.ready;
+    el('usageOption').hidden = !info.ready;
+    el('tvUsage').checked = !!info.usage;
+    el('usageHint').hidden = !info.ready || !info.usage;
     el('tvFollow').hidden = !info.ready;
     el('tvFollow').disabled = !info.follow && (!album || info.autoplay);
     el('tvFollow').textContent = info.follow ? 'Stop following' : 'Follow Claude';
@@ -84,7 +87,9 @@ function mountTV() {
       : info.follow ? 'Following local Code sessions while the helper runs.'
       : !album ? 'Choose Use album to show the cat.' : 'Tap a cat to test it on the TV.';
     if (info.progress || info.warning || info.follow) {
-      note(info.progress || info.warning || (info.last ? 'Last sent · ' + info.last : 'Waiting for first update…'), !!info.warning);
+      const issue = info.warning || (info.usage && info.usageError);
+      note(info.progress || issue || info.usageStatus ||
+        (info.last ? 'Last sent · ' + info.last : 'Waiting for first update…'), !!issue);
     }
   }
   async function poll() {
@@ -120,6 +125,7 @@ function mountTV() {
       }
       const result = {
         connect:'Connected to SmallTV.', disconnect:'Disconnected. TV playback continues.',
+        usage:value ? 'Usage enabled for automatic following.' : 'Usage display off.',
         refresh:'Album refreshed.', prepare:'All five animations verified.',
         stop:'Following stopped. TV playback continues.', show:'Sent ' + value + ' to the TV.',
         brightness:data.brightness === value ? 'Brightness updated.' : 'Brightness requested. Check the TV.',
@@ -140,6 +146,7 @@ function mountTV() {
   brightness.oninput = level;
   el('tvApply').onclick = () => command('brightness', Number(brightness.value));
   el('tvShow').onclick = () => command('show', files.value);
+  el('tvUsage').onchange = () => command('usage', el('tvUsage').checked);
   el('tvFollow').onclick = () => command(info.follow ? 'stop' : 'follow');
   for (const action of ['Refresh','Disconnect','Prepare','Album']) {
     el('tv' + action).onclick = () => command(action.toLowerCase());

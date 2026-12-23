@@ -6,7 +6,7 @@ from io import BytesIO, StringIO
 from unittest.mock import Mock, patch
 import unittest
 
-from tools.check_tv import PREVIEW, check, local_address, request, upload_gif
+from tools.check_tv import PREVIEW, check, find_tv, local_address, request, upload_gif
 
 
 class AlbumTests(unittest.TestCase):
@@ -125,3 +125,59 @@ class UploadTests(unittest.TestCase):
         self.responses['/doUpload?dir=/image/'] = 'RemoteDisconnected', b''
         self.assertTrue(self.run_upload())
         self.assertEqual(self.paths.count('/doUpload?dir=/image/'), 1)
+
+
+class DiscoveryTests(unittest.TestCase):
+    def setUp(self):
+        route = patch('tools.check_tv.route_address', return_value=None)
+        self.route = route.start()
+        self.addCleanup(route.stop)
+
+    @patch('tools.check_tv.request')
+    def test_last_known_address_first(self, send):
+        send.return_value = (200, b'{"m":"SmallTV-Ultra"}')
+        with redirect_stdout(StringIO()):
+            self.assertEqual(find_tv(), '192.168.20.122')
+        send.assert_called_once_with('192.168.20.122', '/v.json', timeout=5)
+
+    @patch('tools.check_tv.request')
+    def test_skip_other_devices_and_stop_after_match(self, send):
+        def answer(host, path, *, timeout):
+            self.assertEqual(path, '/v.json')
+            if host.endswith('.3'):
+                return 200, b'{"m":"SmallTV-Ultra"}'
+            if host.endswith('.122'):
+                return 200, b'{"m":"SmallTV-Pro"}'
+            return 200, b'<html>router</html>'
+        send.side_effect = answer
+        with redirect_stdout(StringIO()):
+            self.assertEqual(find_tv(), '192.168.20.3')
+        self.assertLessEqual(send.call_count, 13)
+
+    @patch('tools.check_tv.request')
+    def test_only_guest_network_hosts_once_when_missing(self, send):
+        send.return_value = ('TimeoutError', b'')
+        with redirect_stdout(StringIO()) as output:
+            self.assertIsNone(find_tv())
+        self.assertIn('253/253', output.getvalue())
+        self.assertCountEqual([c.args[0] for c in send.call_args_list],
+                              [f'192.168.20.{i}' for i in range(1, 255)])
+
+    @patch('tools.check_tv.request')
+    def test_routing_hint_and_previous_failure(self, send):
+        self.route.return_value = '192.168.1.12'
+        send.return_value = ('TimeoutError', b'')
+        with redirect_stdout(StringIO()) as output:
+            self.assertIsNone(find_tv())
+        self.assertIn('192.168.1.12', output.getvalue())
+        self.assertIn('different IP range', output.getvalue())
+        self.assertIn('192.168.20.122: TimeoutError', output.getvalue())
+
+    @patch('tools.check_tv.request')
+    def test_pc_received_previous_tv_address(self, send):
+        self.route.return_value = '192.168.20.122'
+        send.return_value = ('TimeoutError', b'')
+        with redirect_stdout(StringIO()) as output:
+            self.assertIsNone(find_tv())
+        self.assertIn('PC now has the old TV address', output.getvalue())
+        self.assertNotIn(self.route.return_value, [c.args[0] for c in send.call_args_list])
