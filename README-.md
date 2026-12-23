@@ -16,7 +16,15 @@ Use **[Start-Windows.cmd](Start-Windows.cmd)** for the local helper. It needs na
 4. Check the usage bars under **Claude Code** after Claude replies. **Sample GIF** previews a simulated 37% and 64% in the browser only. With real readings, the link becomes **Usage GIF**. See [TV setup](#control-the-tv-from-claudegotchi) to send usage to a SmallTV.
 5. Stop the helper with Ctrl+C. The installed hooks continue recording events and usage locally until removed. Use **Disable Claude integration** before removing the helper to turn off user-wide collection.
 
-On an authorized **Mac**, run `python3 -I desktop/companion.py` from the repository. The optional test folder is `~/Claudegotchi-Test/Playground`. Follow workplace policy before enabling plugins. Local Code sessions in Desktop and the CLI are supported. Chat, Cowork, WSL, cloud and SSH sessions are outside this setup.
+### On a Mac
+
+On an authorized Mac, double-click **[Start-Mac.command](Start-Mac.command)** in Finder, then follow steps 2 to 5 above. The launcher needs Python 3.10+ from [python.org](https://www.python.org/downloads/) or Homebrew. The version included with Apple’s developer tools may be older. The optional test folder is `~/Claudegotchi-Test/Playground`. Follow workplace policy before enabling plugins.
+
+`Find-TV.command`, `Check-TV.command` and `Upload-TV.command` match the Windows `.cmd` files. If macOS blocks a downloaded launcher or says you lack access privileges, open Terminal in this folder and run `sh Start-Mac.command`. This also works on Linux and in WSL. Add `--no-browser` there if no browser opens, and use the printed URL.
+
+A helper running in WSL sees only Claude Code sessions inside WSL. It uses the WSL home folder, separate from the Windows setup.
+
+Local Code sessions in Desktop and the CLI are supported. Chat, Cowork, cloud and SSH sessions are outside this setup.
 
 ### Enable or remove the user plugin
 
@@ -102,11 +110,11 @@ These steps follow the [GeekMagic Ultra V9.0.30 manual](https://ae01.alicdn.com/
 
 ### Control the TV from Claudegotchi
 
-Restart the helper with [Start-Windows.cmd](Start-Windows.cmd) or `python3 -I desktop/companion.py` on Mac. Use **SmallTV Ultra** below the Claude usage bars. Opening `index.html` directly runs the simulator only.
+Restart the helper with [Start-Windows.cmd](Start-Windows.cmd) or [Start-Mac.command](Start-Mac.command). Use **SmallTV Ultra** below the Claude usage bars. Opening `index.html` directly runs the simulator only.
 
 On a trusted network, click **Find my TV**. The helper looks for an Ultra on the computer’s current private IPv4 range (the same first three numbers, or `/24`). It checks the last known address first if it’s in range, skips this computer and connects to the first device that reports `SmallTV-Ultra` at `/v.json`. You can cancel during the search. If a VPN selects a different network or you have several TVs, enter the address manually. Guest Wi-Fi isolation can prevent either method from working.
 
-For a standalone check on the original guest Wi-Fi, double-click [Find-TV.cmd](Find-TV.cmd) or run `python3 -I tools/check_tv.py --find`. It checks the last known address first, then looks for a SmallTV-Ultra on `192.168.20.x` and prints its settings URL. It only reads `/v.json`.
+For a standalone check on the original guest Wi-Fi, double-click [Find-TV.cmd](Find-TV.cmd) on Windows or [Find-TV.command](Find-TV.command) on Mac. It checks the last known address first, then looks for a SmallTV-Ultra on `192.168.20.x` and prints its settings URL. It only reads `/v.json`.
 
 If the TV boots straight to the cat and the finder fails, a saved GIF can play offline. [GeekMagic’s Ultra firmware notes](https://github.com/GeekMagicClock/smalltv-ultra/blob/main/Ultra-V9.0.50/update_history.txt) describe a one-minute hotspot window for Photo Album. With your phone’s Wi-Fi list open, power-cycle the TV and watch for **GIFTV**. If it appears, join it promptly, stay connected without internet and open [Network](http://192.168.4.1/network.html). Check the saved Wi-Fi and reconnect if needed. If the hotspot never appears, check the router’s guest client list for an active TV lease. Avoid a factory reset.
 
@@ -140,7 +148,7 @@ Developers can regenerate the bundled loops and the compressed idle template wit
 
 ### Test a direct GIF upload
 
-From the PC that can open the TV settings, double-click [Upload-TV.cmd](Upload-TV.cmd) and enter the TV IP. On macOS or Linux, run `python3 -I tools/check_tv.py --upload`. The script uses the [stock Ultra album endpoints](https://github.com/adrienbrault/geekmagic-hacs/blob/main/docs/devices/README.md) to send `preview/kitty.gif` directly as `purr.gif`. If that name appears in the album, the script checks the existing file without uploading again. It requests display only after an exact byte comparison. [Check-TV.cmd](Check-TV.cmd) remains read-only.
+From the PC that can open the TV settings, double-click [Upload-TV.cmd](Upload-TV.cmd) and enter the TV IP. On a Mac, use [Upload-TV.command](Upload-TV.command). The script uses the [stock Ultra album endpoints](https://github.com/adrienbrault/geekmagic-hacs/blob/main/docs/devices/README.md) to send `preview/kitty.gif` directly as `purr.gif`. If that name appears in the album, the script checks the existing file without uploading again. It requests display only after an exact byte comparison. [Check-TV.cmd](Check-TV.cmd) and [Check-TV.command](Check-TV.command) remain read-only.
 
 - If you see **Verified purr.gif** (42,144 bytes), check that the cat animates. If the screen stays unchanged, use **Pictures > RELOAD**, then **SET** beside `purr.gif`. Confirm Photo Album is active.
 - If verification fails, check the size of `purr.gif` in **Pictures > RELOAD**. Keep the console output, including free space, upload status and download byte count. A failed download alone cannot establish what the TV stored.
@@ -165,4 +173,5 @@ Run `node tests/preview.test.js`, `node tests/usage.test.mjs`, `python3 -B -m un
 - **Automated checks under WSL.** Node 24.13.0 and Python 3.12.3 tests exercised the generated hook commands with synthetic input, a simulated HTTP request stream and a minimal DOM with mock fetch responses. Frames were inspected at 240 × 240 and enlarged. The WSL CLI reported 2.1.333. The Code tab has its own version.
 - **Usage checks.** Claude Code 2.1.333 listed the integration as loaded at user scope in a temporary home. Its separate validator could not start a check in this environment. A synthetic measurement passed through the installed module to the GIF renderer. The optional Netpbm test decodes every frame and compares every pixel.
 - **Windows, 23 December 2026.** The owner confirmed global hooks and a 1% usage reading outside Playground.
+- **Mac launchers under WSL, 23 December 2026.** All four started the right script from a folder with spaces, and rejected a missing or old Python. The helper installed its plugin, received a hook event and removed the plugin in a scratch home. Finder, Gatekeeper and macOS Python were not tested.
 - **Still unverified.** Native macOS operation, firmware builds, dynamic usage playback and the new network and restart controls on physical hardware. Tests use a simulated TV.
