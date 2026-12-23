@@ -105,11 +105,15 @@
                 <output id="tvLevel" for="tvBrightness"></output>
                 <button id="tvApply" class="secondary">Apply</button>
               </div>
-              <div class="row">
-                <label for="tvUsage">Show usage on the TV</label>
-                <input type="checkbox" role="switch" id="tvUsage" aria-describedby="usageHint">
+              <div class="inline">
+                <label for="tvUsage">Usage on the TV</label>
+                <select id="tvUsage" aria-describedby="usageHint">
+                  <option value="all">In every state</option>
+                  <option value="idle">Only while napping</option>
+                  <option value="off">Off</option>
+                </select>
               </div>
-              <div id="usageHint" class="hint" hidden>Stores up to nine small GIFs on the TV (about 390 KB). Numbers update in 5% steps, at most every two minutes.</div>
+              <div id="usageHint" class="hint"></div>
               <button id="tvAlbum" class="secondary wide" hidden>Switch to Photo Album</button>
               <div id="tvRotation" class="hint" hidden>Turn off automatic rotation in Pictures, then refresh.</div>
               <button id="tvFollow" class="primary wide">Follow Claude</button>

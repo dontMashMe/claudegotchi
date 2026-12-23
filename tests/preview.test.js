@@ -276,7 +276,8 @@ test('unified controls connect and follow directly, scan and confirm changes', a
     const {action,address,value} = JSON.parse(opts.body);
     assert.equal(address,ids.tvAddress.value);
     sent.push([action,value]);
-    if (action === 'connect') tv = {address, theme:3, brightness:32, files:['purr.gif']};
+    if (action === 'connect') tv = {address, theme:3, brightness:32, files:['purr.gif'], usage:'all'};
+    if (action === 'usage') tv = {...tv, usage:value};
     if (action === 'follow' || action === 'stop') tv = {...tv, follow:action==='follow'};
     if (action === 'scan') return {ok:true,json:async()=>({networks:[{ssid:'<Home>',signal:70}]})};
     if (action === 'join') return {ok:true,json:async()=>({acknowledged:true})};
@@ -287,8 +288,14 @@ test('unified controls connect and follow directly, scan and confirm changes', a
   assert.equal(ids.tvControls.hidden,false);
   assert.equal(ids.tvLevel.textContent,'32%');
   assert.equal(ids.tvFiles.value,'purr.gif');
-  ids.tvUsage.checked = true;
-  await ids.tvUsage.onchange();
+  assert.equal(ids.tvUsage.value,'all');
+  assert.match(ids.usageHint.textContent,/nine/);
+  for (const [value,hint] of [['off',/^$/],['idle',/two small/]]) {
+    ids.tvUsage.value = value;
+    await ids.tvUsage.onchange();
+    assert.equal(ids.tvUsage.value,value);
+    assert.match(ids.usageHint.textContent,hint);
+  }
   await ids.tvFollow.onclick();
   assert.equal(ids.tvShow.disabled,true);
   await ids.tvFollow.onclick();
@@ -308,7 +315,7 @@ test('unified controls connect and follow directly, scan and confirm changes', a
   ids.wifiPassword.value = 'a&b 7';
   ids.joinForm.onsubmit(event);
   assert.equal(ids.actionDialog.open,true);
-  assert.deepEqual(sent, [['connect',undefined],['usage',true],['follow',undefined],
+  assert.deepEqual(sent, [['connect',undefined],['usage','off'],['usage','idle'],['follow',undefined],
     ['stop',undefined],['show','purr.gif'],['scan',undefined]]);
   await ids.confirmForm.onsubmit(event);
   assert.equal(ids.wifiPassword.value,'');

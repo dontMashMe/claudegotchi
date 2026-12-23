@@ -22,6 +22,8 @@ SLOTS = {'idle': ('cguse1.gif', 'cguse2.gif'), 'working': ('cguwk1.gif', 'cguwk2
          'waiting': ('cguwt1.gif', 'cguwt2.gif'), 'done': ('cgudn1.gif', 'cgudn2.gif'),
          'offline': ('cguof1.gif',)}
 USAGE_SLOTS = tuple(name for names in SLOTS.values() for name in names)
+# Dashboard choice: which poses show usage on the TV.
+USAGE_MODES = {'all': tuple(SLOTS), 'idle': ('idle',), 'off': ()}
 NO_USAGE = (None, None)
 USAGE_INTERVAL = 120
 
@@ -93,6 +95,7 @@ class SmallTV:
         self.info = {}
         self.cancel_search = Event()
         self.previous = None
+        self.usage = 'all'  # Kept when reconnecting during this helper run
         self.retry_at = 0
         self.reset_usage()
 
@@ -187,7 +190,7 @@ class SmallTV:
             return {'cancelled': True}
         self.previous = host
         self.reset_usage()
-        self.info = dict(address=host, usage=True, ready=False, follow=False,
+        self.info = dict(address=host, usage=self.usage, ready=False, follow=False,
                          version=version if re.fullmatch(r'[\w.-]{1,32}', version) else '') | settings
         return self.info
 
@@ -232,7 +235,8 @@ class SmallTV:
             if action == 'disconnect':
                 self.info = {}
                 return self.info
-            if action == 'usage' and type(value) is bool:
+            if action == 'usage' and isinstance(value, str) and value in USAGE_MODES:
+                self.usage = value
                 self.usage_retry = {}
                 self.update(usage=value, usageError=None, usageStatus=None)
                 return self.info
@@ -303,9 +307,9 @@ class SmallTV:
         self.update(free=free_space(send))
         return slot
 
-    def upload_usage(self, send, pose, now):
+    def upload_usage(self, send, pose, poses, now):
         """Bring at most one pose up to date, so an activity change waits for one file only."""
-        for name in (pose, *(p for p in SLOTS if p != pose)):
+        for name in sorted(poses, key=lambda p: p != pose):  # Current pose first
             values = NO_USAGE if name == 'offline' else self.target
             if (values is None or self.snapshots.get(name, (None, None))[1] == values
                     or now < self.usage_retry.get(name, 0)):
@@ -331,9 +335,9 @@ class SmallTV:
             if not self.info.get('follow') or now < self.retry_at:
                 return
             send = partial(request, self.info['address'])
-            usage = self.info.get('usage')
+            poses = USAGE_MODES[self.info['usage']]
             readings = usage_gif.readings(limits)
-            if usage and readings != NO_USAGE and now >= self.next_target and not (
+            if poses and readings != NO_USAGE and now >= self.next_target and not (
                     self.target and same_bucket(self.target, readings)):
                 self.target = readings
                 self.next_target = now + USAGE_INTERVAL
@@ -341,7 +345,7 @@ class SmallTV:
             # Switch pose first. The plain loop covers a missing or outdated snapshot.
             wanted = NO_USAGE if pose == 'offline' else readings
             name, status = LOOPS[pose], None
-            if usage:
+            if pose in poses:
                 slot, shown = self.snapshots.get(pose, (None, NO_USAGE))
                 if slot and (pose == 'offline' or wanted != NO_USAGE) and close_enough(shown, wanted):
                     name = slot
@@ -360,5 +364,5 @@ class SmallTV:
                     self.retry_at = monotonic() + 10
                     self.update(warning='TV unavailable. Retrying in 10 seconds.')
                     return
-            if usage:
-                self.upload_usage(send, pose, now)
+            if poses:
+                self.upload_usage(send, pose, poses, now)

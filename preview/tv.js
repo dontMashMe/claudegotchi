@@ -79,8 +79,10 @@ function mountTV() {
       else if (names.includes('purr.gif')) files.value = 'purr.gif';
     }
     el('tvShow').disabled = !album || !names.length || info.follow;
-    el('tvUsage').checked = !!info.usage;
-    el('usageHint').hidden = !info.usage;
+    el('tvUsage').value = info.usage;
+    el('usageHint').textContent = info.usage === 'off' ? '' :
+      `Stores up to ${info.usage === 'idle' ? 'two small GIFs on the TV (about 85 KB)' : 'nine small GIFs on the TV (about 390 KB)'}. `
+      + 'Numbers update in 5% steps, at most every two minutes.';
     el('tvFollow').disabled = !info.follow && (!album || info.autoplay);
     el('tvFollow').textContent = info.follow ? 'Stop following' : 'Follow Claude';
     el('tvFollow').classList.toggle('following', !!info.follow);
@@ -88,7 +90,7 @@ function mountTV() {
       : info.follow ? info.usageStatus || 'Your TV follows Claude while the helper runs.'
       : !album ? 'Switch to Photo Album to follow Claude.'
       : !info.ready ? 'Checks the album and adds any missing GIFs (up to 195 KB).' : '';
-    const issue = info.warning || (info.usage && info.usageError);
+    const issue = info.warning || (info.usage !== 'off' && info.usageError);
     if (info.progress || issue) note(info.progress || issue, !info.progress);
     else if (old.warning || old.usageError || old.progress) note('');
   }
@@ -276,7 +278,7 @@ function mountTV() {
   brightness.oninput = level;
   el('tvApply').onclick = () => command('brightness', Number(brightness.value));
   el('tvShow').onclick = () => command('show', files.value);
-  el('tvUsage').onchange = () => command('usage', el('tvUsage').checked);
+  el('tvUsage').onchange = () => command('usage', el('tvUsage').value);
   el('tvFollow').onclick = () => command(info.follow ? 'stop' : 'follow');
   for (const action of ['Refresh','Disconnect','Album']) {
     el('tv' + action).onclick = () => command(action.toLowerCase());

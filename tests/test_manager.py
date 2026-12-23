@@ -139,7 +139,7 @@ class ManagerTests(unittest.TestCase):
         self.assertTrue(self.call('follow')['ready'])
         self.assertEqual(len(self.files), 7)
         self.assertEqual(self.files['purr.gif'], b'original')
-        self.call('usage', False)
+        self.call('usage', 'off')
         self.call('stop')
         self.call('follow')
         self.assertEqual(self.requests.count('/doUpload?dir=/image/'), 5)
@@ -194,7 +194,7 @@ class ManagerTests(unittest.TestCase):
 
     def test_helper_tracks_activity_without_a_browser(self):
         self.call('connect')
-        self.call('usage', False)
+        self.call('usage', 'off')
         self.call('follow')
         with TemporaryDirectory() as tmp:
             state = Path(tmp) / 'last-event'
@@ -233,7 +233,7 @@ class ManagerTests(unittest.TestCase):
             self.tv.sync(pose, limits)
 
     def test_usage_is_on_by_default_in_every_state(self):
-        self.assertTrue(self.call('connect')['usage'])
+        self.assertEqual(self.call('connect')['usage'], 'all')
         self.call('follow')
         self.requests.clear()
         readings = {'five_hour': {'percent': 37.9}, 'seven_day': {'percent': 64}}
@@ -254,9 +254,35 @@ class ManagerTests(unittest.TestCase):
                              (None, None) if pose == 'offline' else (37, 64))
         self.assertEqual(self.requests.count('/doUpload?dir=/image/'), 5)
         self.assertFalse(set(self.call('refresh')['files']) & set(USAGE_SLOTS))
-        self.call('usage', False)
+        self.call('usage', 'off')
         self.tv.sync('done', readings)
         self.assertEqual(self.tv.info['last'], LOOPS['done'])
+
+    def test_usage_only_while_napping(self):
+        self.call('connect')
+        for bad in (True, 'nap', None, ['idle']):
+            self.call('usage', bad, status=400)
+        self.call('usage', 'idle')
+        self.call('follow')
+        self.requests.clear()
+        readings = {'five_hour': {'percent': 37}, 'seven_day': {'percent': 64}}
+        self.settle('working', readings)
+        self.assertEqual(self.tv.info['last'], LOOPS['working'])
+        # The nap is prepared ahead of time, and nothing else is stored.
+        self.assertEqual(set(self.files) & set(USAGE_SLOTS), {SLOTS['idle'][0]})
+        for pose in LOOPS:
+            self.tv.sync(pose, readings)
+            self.assertEqual(self.tv.info['last'], SLOTS['idle'][0] if pose == 'idle' else LOOPS[pose])
+        self.assertEqual(self.requests.count('/doUpload?dir=/image/'), 1)
+        # Switching applies while following, and the choice survives a reconnect.
+        self.call('usage', 'all')
+        self.settle('working', readings)
+        self.assertIn(self.tv.info['last'], SLOTS['working'])
+        self.call('usage', 'idle')
+        self.tv.sync('working', readings)
+        self.assertEqual(self.tv.info['last'], LOOPS['working'])
+        self.call('disconnect')
+        self.assertEqual(self.call('connect')['usage'], 'idle')
 
     def test_usage_updates_are_grouped_rotated_and_reused(self):
         def limits(percent):

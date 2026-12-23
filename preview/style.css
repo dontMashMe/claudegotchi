@@ -329,7 +329,7 @@ button:disabled { opacity: .58; cursor: default }
 #tvLevel { min-width: 38px; text-align: right }
 #tvFollow { min-height: 46px; font-size: 15px }
 #tvFollow.following { color: #6042b3; background: #f2eefd; border: 1px solid #d9cdf8 }
-#tvUsage { flex: none }
+.inline > label { flex: none }
 #tvHint { text-align: center }
 #tvMessage:not(:empty), #wifiMessage:not(:empty) {
   padding: 9px 12px; margin-top: 12px; color: #4a397c; background: #f4f1fc;
